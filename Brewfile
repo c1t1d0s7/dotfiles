@@ -101,8 +101,6 @@ cask "iina"
 cask "input-source-pro"
 # Menu bar calendar
 cask "itsycal"
-# Keyboard customiser
-cask "karabiner-elements"
 # Software for Logitech devices
 cask "logi-options+"
 # Screenshot and screen recording tool
@@ -121,8 +119,6 @@ cask "slack"
 cask "stats"
 # Mesh VPN based on WireGuard
 cask "tailscale-app"
-# Menu bar manager
-cask "thaw"
 # Open-source code editor
 cask "visual-studio-code"
 # Menu bar app for USB-C cable diagnostics
