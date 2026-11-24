@@ -112,11 +112,12 @@
           "style": "powerline",
           "foreground": "p:dark",
           "background": "p:python",
-          "template": " \ue235 {{ if .Error }}{{ .Error }}{{ else }}{{ .Full }}{{ end }} ",
+          "template": " \ue235 {{ if .Venv }}({{ .Venv }}) {{ end }}{{ if .Error }}{{ .Error }}{{ else }}{{ .Full }}{{ end }} ",
           "powerline_symbol": "\ue0b0",
           "options": {
-            "display_mode": "files",
-            "fetch_virtual_env": false
+            "display_mode": "context",
+            "fetch_virtual_env": true,
+            "home_enabled": true
           }
         },
         {
