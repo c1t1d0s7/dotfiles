@@ -9,7 +9,6 @@ ZSH_THEME=""
 # Keep compaudit enabled on multi-user Linux systems.
 [[ "$OSTYPE" != darwin* ]] || ZSH_DISABLE_COMPFIX="true"
 
-# Must remain last.
 plugins=(
   git
   sudo
@@ -19,14 +18,18 @@ plugins=(
   aws
   terraform
   helm
-  zsh-completions
   zsh-autosuggestions
-  zsh-syntax-highlighting
+  zsh-syntax-highlighting  # Keep last.
 )
 
 # Add Homebrew completions when available.
 if [[ -n ${HOMEBREW_PREFIX:-} ]]; then
   fpath=($HOMEBREW_PREFIX/share/zsh/site-functions $fpath)
+fi
+
+# Oh My Zsh runs compinit before loading plugin scripts.
+if [[ -d "$ZSH_CUSTOM/plugins/zsh-completions/src" ]]; then
+  fpath+=("$ZSH_CUSTOM/plugins/zsh-completions/src")
 fi
 
 # VS Code may inject PATH entries after user startup files.
