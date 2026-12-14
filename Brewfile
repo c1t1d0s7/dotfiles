@@ -1,4 +1,4 @@
-tap "darrylmorley/whatcable"
+tap "codingnoye/tap"
 tap "hashicorp/tap", trusted: true
 # Automate deployment, configuration, and upgrading
 brew "ansible"
@@ -12,6 +12,8 @@ brew "awscli"
 brew "bat"
 # Tool to obtain certs from Let's Encrypt and autoenable HTTPS
 brew "certbot"
+# Create and run Linux containers using lightweight virtual machines
+brew "container"
 # Simple command-line tool for creating clusters on Amazon EKS
 brew "eksctl"
 # Modern, maintained replacement for ls
@@ -20,6 +22,8 @@ brew "eza"
 brew "fzf"
 # GitHub command-line tool
 brew "gh"
+# Interpreter for PostScript and PDF
+brew "ghostscript"
 # Distributed revision control system
 brew "git"
 # Quickly rewrite git repository history
@@ -28,6 +32,8 @@ brew "git-filter-repo"
 brew "go"
 # Kubernetes package manager
 brew "helm"
+# Text-based UI library
+brew "ncurses"
 # Improved top (interactive process viewer)
 brew "htop"
 # Configurable static site generator
@@ -44,6 +50,8 @@ brew "k9s"
 brew "kubectx"
 # Template-free customization of Kubernetes YAML manifests
 brew "kustomize"
+# LLM inference in C/C++
+brew "llama.cpp"
 # Easily convert Marp Markdown files into static HTML/CSS, PDF, PPT and images
 brew "marp-cli"
 # Run a Kubernetes cluster locally
@@ -54,6 +62,10 @@ brew "mole"
 brew "neovim"
 # Prompt theme engine for any shell
 brew "oh-my-posh"
+# Swiss-army knife of markup format conversion
+brew "pandoc"
+# PDF rendering library (based on the xpdf-3.0 code base)
+brew "poppler"
 # Command-line shell and scripting language
 brew "powershell"
 # Easiest, most secure way to use WireGuard and 2FA
@@ -91,6 +103,8 @@ cask "font-meslo-lg-nerd-font"
 cask "font-sarasa-gothic"
 # Terminal emulator that uses platform-native UI and GPU acceleration
 cask "ghostty"
+# Korean-English input switching from the menu bar
+cask "codingnoye/tap/gksdud", trusted: true
 # Web browser
 cask "google-chrome"
 # Dedicated scratchpad for developers
@@ -101,14 +115,14 @@ cask "iina"
 cask "input-source-pro"
 # Menu bar calendar
 cask "itsycal"
-# Software for Logitech devices
-cask "logi-options+"
 # Screenshot and screen recording tool
 cask "macshot"
 # Reverse proxy, secure introspectable tunnels to localhost
 cask "ngrok"
 # Finder Toolbar app to open the current directory in Terminal or Editor
 cask "openinterminal"
+# Local-first alternative to Logitech Options+ for HID++ devices
+cask "openlogi"
 # Scientific and technical publishing system built on Pandoc
 cask "quarto"
 # Imaging utility to install operating systems to a microSD card
@@ -122,7 +136,7 @@ cask "tailscale-app"
 # Open-source code editor
 cask "visual-studio-code"
 # Menu bar app for USB-C cable diagnostics
-cask "darrylmorley/whatcable/whatcable", trusted: true
+cask "whatcable"
 # Video communication and virtual meeting platform
 cask "zoom"
 vscode "adpyke.codesnap"
@@ -167,12 +181,20 @@ vscode "naumovs.color-highlight"
 vscode "oderwat.indent-rainbow"
 vscode "pkief.material-icon-theme"
 vscode "quarto.quarto"
+vscode "redhat.java"
 vscode "redhat.vscode-commons"
 vscode "redhat.vscode-yaml"
 vscode "ritwickdey.liveserver"
 vscode "shd101wyy.markdown-preview-enhanced"
 vscode "simonsiefke.svg-preview"
 vscode "tomoki1207.pdf"
+vscode "vscjava.vscode-gradle"
+vscode "vscjava.vscode-java-debug"
+vscode "vscjava.vscode-java-dependency"
+vscode "vscjava.vscode-java-pack"
+vscode "vscjava.vscode-java-test"
+vscode "vscjava.vscode-maven"
+vscode "vstirbu.vscode-mermaid-preview"
 vscode "yunseok.korean-spell-checker-vs-code"
 vscode "yzane.markdown-pdf"
 vscode "yzhang.markdown-all-in-one"

@@ -48,6 +48,43 @@ _dotfiles_prioritize_path
 # Keep the shell usable if oh-my-posh is not installed yet.
 if (( $+commands[oh-my-posh] )); then
   eval "$(oh-my-posh init zsh --config "$HOME/.config/oh-my-posh/config.omp.json")"
+
+  # Native tooltips use RPROMPT on the input line. Repaint the top row
+  # only when the command changes, including history and pasted input.
+  if (( $+functions[omp_repaint_prompt] )); then
+    autoload -Uz add-zsh-hook add-zle-hook-widget
+    _dotfiles_prompt_context() {
+      [[ $CONTEXT == start ]] || return 0
+      setopt localoptions extendedglob
+      local -x POSH_CONTEXT_COMMAND=''
+      case ${BUFFER##[[:space:]]#} in
+        aws[[:space:]]*)                     POSH_CONTEXT_COMMAND=aws ;;
+        (kubectl|k)[[:space:]]*)             POSH_CONTEXT_COMMAND=kubectl ;;
+        argocd[[:space:]]*)                  POSH_CONTEXT_COMMAND=argocd ;;
+        helm[[:space:]]*)                    POSH_CONTEXT_COMMAND=helm ;;
+        (docker|docker-compose)[[:space:]]*) POSH_CONTEXT_COMMAND=docker ;;
+        (terraform|tf)[[:space:]]*)          POSH_CONTEXT_COMMAND=terraform ;;
+      esac
+      local context_key=${POSH_CONTEXT_COMMAND:+$POSH_CONTEXT_COMMAND:$COLUMNS}
+      [[ $context_key != $_dotfiles_last_context ]] || return 0
+      _dotfiles_last_context=$context_key
+      omp_repaint_prompt
+
+      # overflow=hide drops the whole right block, including its status icon.
+      # Shorten the left side first, then drop only the optional context.
+      if [[ -n $POSH_CONTEXT_COMMAND && $PS1 != *$'\ue23a'* ]]; then
+        local -x POSH_CONTEXT_COMPACT=1
+        omp_repaint_prompt
+        if [[ $PS1 != *$'\ue23a'* ]]; then
+          POSH_CONTEXT_COMMAND=''
+          omp_repaint_prompt
+        fi
+      fi
+    }
+    _dotfiles_reset_context() { _dotfiles_last_context='' }
+    add-zsh-hook precmd _dotfiles_reset_context
+    add-zle-hook-widget line-pre-redraw _dotfiles_prompt_context
+  fi
 fi
 
 # Reapply once after VS Code finishes its environment injection.
