@@ -5,6 +5,8 @@ export ZSH_CUSTOM="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
 
 # oh-my-posh owns the prompt.
 ZSH_THEME=""
+# Oh My Posh already shows the AWS context when typing AWS commands.
+SHOW_AWS_PROMPT=false
 
 # Keep compaudit enabled on multi-user Linux systems.
 [[ "$OSTYPE" != darwin* ]] || ZSH_DISABLE_COMPFIX="true"
@@ -50,7 +52,8 @@ _dotfiles_prioritize_path
 
 # Keep the shell usable if oh-my-posh is not installed yet.
 if (( $+commands[oh-my-posh] )); then
-  eval "$(oh-my-posh init zsh --config "${XDG_CONFIG_HOME:-$HOME/.config}/oh-my-posh/config.omp.json")"
+  # Resolve through PATH after a Homebrew migration or upgrade.
+  eval "$(oh-my-posh init zsh --strict --config "${XDG_CONFIG_HOME:-$HOME/.config}/oh-my-posh/config.omp.json")"
 
   # Native tooltips use RPROMPT on the input line. Repaint the top row
   # only when the command changes, including history and pasted input.

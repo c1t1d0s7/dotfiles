@@ -9,13 +9,14 @@ case "$(uname -s)" in
 esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-git.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-export HOME="$(cd "$tmp" && pwd -P)/home"
+tmp="$(cd "$tmp" && pwd -P)"
+export HOME="$tmp/home"
 export XDG_CONFIG_HOME="$HOME/.config" DOTFILES_CONF="$tmp/empty.conf"
 export GIT_CONFIG_NOSYSTEM=1
 unset GIT_CONFIG_GLOBAL GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 unset GIT_PERSONAL_NAME GIT_PERSONAL_EMAIL GIT_ORG_NAME GIT_ORG_EMAIL
-unset GIT_PERSONAL_ACCOUNT GIT_ORG_ACCOUNT GIT_MODE
+unset GIT_WORK_DIRS GIT_PERSONAL_ACCOUNT GIT_ORG_ACCOUNT GIT_MODE
 mkdir -p "$HOME"
 conf="$XDG_CONFIG_HOME/git"
 
@@ -52,8 +53,13 @@ for account in "$GIT_PERSONAL_ACCOUNT" "$GIT_ORG_ACCOUNT"; do
 done
 install_git --git-mode both --dry
 test ! -e "$conf/config"
+test ! -e "$HOME/git/work"
+grep -q 'create work directory' "$tmp/log"
 install_git --git-mode both
+test -d "$HOME/git/work"
+echo keep > "$HOME/git/work/keep"
 install_git
+test "$(cat "$HOME/git/work/keep")" = keep
 test ! -e "$HOME/.zshrc"
 test ! -e "$HOME/.dotfiles-backup"
 
@@ -100,13 +106,11 @@ GIT_MODE=both install_git
 test "$(git config --file "$conf/identity" --get dotfiles.mode)" = both
 commit "$personal"
 
-# Older directory layouts must survive a normal unattended reinstall, including
-# the hook which enforces the old paths. Explicit migration is backed up.
+# Keep unrecognized rules until the user explicitly requests migration.
 legacy="$HOME/git/old-team/project"
 git init -q "$legacy"
-sed 's|~/git/work/|~/git/old-team/|g' "$conf/identity" > "$tmp/legacy"
+sed -e 's|~/git/work/|~/git/old-team/|g' -e 's|path = identity|path = ~/.config/git/identity|g' "$conf/identity" > "$tmp/legacy"
 cp "$tmp/legacy" "$conf/identity"
-echo '# custom hook' >> "$conf/check-work-identity"
 cp -Rp "$conf" "$tmp/old-conf"
 check_identity "$legacy" example-team
 install_git --git-mode both --dry
@@ -114,16 +118,97 @@ grep -q 'custom rules preserved' "$tmp/log"
 install_git --git-mode both
 diff -r "$tmp/old-conf" "$conf"
 check_identity "$legacy" example-team
-install_git --git-mode both --replace-git-rules
+grep -q 'Work directories: ~/git/old-team/' "$tmp/log"
+install_git --git-mode both --git-work-dirs '~/git/work/' --replace-git-rules
 check_identity "$legacy" example-user
 check_identity "$work" example-team
-cmp "$conf/check-work-identity" git/check-work-identity
 find "$HOME/.dotfiles-backup" -name identity -exec cmp -s "$tmp/legacy" {} \; -print | grep -q .
-echo '[includeIf "gitdir:~/other/"]' > "$HOME/.gitconfig"
+echo '[includeIf "gitdir:~/other/"]
+  path = ~/.staff' > "$HOME/.gitconfig"
 install_git --git-mode both
 test -f "$HOME/.gitconfig"
 grep -q 'custom rules preserved' "$tmp/log"
 mv "$HOME/.gitconfig" "$tmp/saved-include"
+
+# Protect indirect conditional rules before creating new work directories.
+echo '[include]
+  path = ~/.profiles' > "$HOME/.gitconfig"
+echo '[includeIf "gitdir:~/other/"]
+  path = ~/.staff' > "$HOME/.profiles"
+install_git --git-mode both --git-work-dirs '~/not-created'
+grep -q 'custom rules preserved' "$tmp/log"
+test ! -e "$HOME/not-created"
+test -f "$HOME/.gitconfig"
+mv "$HOME/.gitconfig" "$tmp/saved-indirect"
+
+# Only work-enabled modes create paths, after validating all arguments.
+(
+  export XDG_CONFIG_HOME="$tmp/create-config"
+  export GIT_PERSONAL_NAME=private GIT_PERSONAL_EMAIL=private@example.test
+  export GIT_ORG_NAME=business GIT_ORG_EMAIL=business@example.test
+  export GIT_WORK_DIRS="~/New Work/team, $tmp/new archive/year"
+  install_git --git-mode none
+  install_git --git-mode personal
+  test ! -e "$HOME/New Work"
+  test ! -e "$tmp/new archive"
+  install_git --git-mode work --dry
+  test ! -e "$HOME/New Work"
+  test ! -e "$tmp/new archive"
+  install_git --git-mode work
+  test -d "$HOME/New Work/team"
+  test -d "$tmp/new archive/year"
+  test ! -e "$HOME/New Work/team/.git"
+  echo original > "$HOME/file"
+  must_fail install_git --git-mode both --git-work-dirs '~/unused,~/file' --replace-git-rules
+  test ! -e "$HOME/unused"
+  test "$(cat "$HOME/file")" = original
+)
+
+# Custom roots, including spaces, are reused across mode changes.
+(
+  export XDG_CONFIG_HOME="$tmp/dirs-config"
+  export GIT_PERSONAL_NAME=private GIT_PERSONAL_EMAIL=private@example.test
+  export GIT_ORG_NAME=business GIT_ORG_EMAIL=business@example.test
+  team="$HOME/Team projects/client"
+  archive="$tmp/offsite/team/project"
+  near="$HOME/Team projects-old/client"
+  for repo in "$team" "$archive" "$near"; do git init -q "$repo"; done
+  for invalid in 'relative' '~/a,,~/b' '~/team,' '~/a/../b' '~/a/*' '~/a"b' '/' '~/' $'~/bad\npath'; do
+    must_fail install_git --git-mode both --git-work-dirs "$invalid"
+  done
+  test ! -e "$XDG_CONFIG_HOME"
+  ln -s "$tmp/offsite" "$HOME/linked"
+  GIT_WORK_DIRS='~/ignored/' install_git --git-mode both --git-work-dirs "~/Team projects, ~/linked//team/, $tmp/offsite/team, ~/future/team"
+  test -d "$HOME/future/team"
+  git init -q "$HOME/future/team/project"
+  check_identity "$HOME/future/team/project" business
+  test "$(grep -c '^\[includeIf' "$XDG_CONFIG_HOME/git/identity")" = 3
+  check_identity "$team" business
+  check_identity "$archive" business
+  check_identity "$near" private
+  check_identity "$work" private
+  commit "$team"
+  commit "$archive"
+  commit "$work"
+  # Explicit local identity overrides follow Git's normal precedence.
+  git -C "$archive" config user.email override@example.test
+  commit "$archive"
+  test "$(git -C "$archive" log -1 --format=%ce)" = override@example.test
+  git -C "$archive" config --unset user.email
+  install_git --git-mode personal
+  must_fail commit "$team"
+  must_fail commit "$archive"
+  commit "$near"
+  install_git --git-mode work
+  commit "$archive"
+  must_fail commit "$near"
+  install_git --git-mode both --git-work-dirs '~/changed/'
+  grep -q 'custom rules preserved' "$tmp/log"
+  check_identity "$archive" business
+  GIT_WORK_DIRS="$HOME/git/work" install_git --git-mode both --replace-git-rules
+  check_identity "$work" business
+  check_identity "$archive" private
+)
 
 # A custom configuration directory may be outside HOME and contain spaces.
 (
@@ -140,9 +225,6 @@ mv "$HOME/.gitconfig" "$tmp/saved-include"
   grep -q '# previous' "$HOME"/.dotfiles-backup/*/xdg-config/git/config
   test ! -e "$HOME/.gitconfig"
   commit "$work"
-  if git -C "$work" hook list prepare-commit-msg 2>/dev/null | grep -q dotfiles-work-identity; then
-    GIT_COMMITTER_EMAIL=private@example.test must_fail commit "$work"
-  fi
   install_git --git-mode both
   grep -q "unchanged: $XDG_CONFIG_HOME/git/identity" "$tmp/log"
   XDG_CONFIG_HOME=relative must_fail install_git --git-mode both
@@ -155,22 +237,16 @@ must_fail commit "$work"
 git config --file "$conf/identity-work" user.name example-team
 must_fail install_git --git-mode both
 must_fail install_git --git-mode both --dry
-if git -C "$work" hook list prepare-commit-msg 2>/dev/null | grep -q dotfiles-work-identity; then
-  must_fail commit "$work"
-  git config --file "$conf/identity-work" user.email invalid
-  must_fail commit "$work"
-  mv "$tmp/valid" "$conf/identity-work"
-  mv "$conf/identity-work-guard" "$tmp/hidden-guard"
-  must_fail commit "$work"
-  mv "$tmp/hidden-guard" "$conf/identity-work-guard"
-  commit "$work"
-fi
+git config --file "$conf/identity-work" user.email invalid
+must_fail install_git --git-mode both
+mv "$tmp/valid" "$conf/identity-work"
+commit "$work"
 
 # The skip option even works without the Git templates.
 partial="$tmp/partial"
 mkdir -p "$partial/git"
 cp "$installer" install_common.sh "$partial/"
-cp git/gitconfig git/gitignore_global git/check-work-identity "$partial/git/"
+cp git/gitconfig git/gitignore_global "$partial/git/"
 export HOME="$tmp/new" XDG_CONFIG_HOME="$tmp/new/.config"
 mkdir "$HOME"
 "$partial/$installer" --git-only --git-mode none </dev/null

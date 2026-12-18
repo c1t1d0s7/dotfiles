@@ -8,9 +8,10 @@ DRY=false
 GIT_ONLY=false
 REPLACE_GIT_RULES=false
 GIT_MODE_ARG=""
+GIT_WORK_DIRS_ARG=""
 
 # Environment > config file > prompt.
-CONF_VARS="GIT_MODE GIT_PERSONAL_ACCOUNT GIT_PERSONAL_NAME GIT_PERSONAL_EMAIL
+CONF_VARS="GIT_MODE GIT_WORK_DIRS GIT_PERSONAL_ACCOUNT GIT_PERSONAL_NAME GIT_PERSONAL_EMAIL
 GIT_ORG_ACCOUNT GIT_ORG_NAME GIT_ORG_EMAIL"
 
 CONF="${DOTFILES_CONF:-$DOTFILES/install.conf}"
@@ -39,9 +40,11 @@ case "$PLATFORM" in
 esac
 
 usage() {
-  echo "usage: $INSTALL_COMMAND [--dry] [--config FILE] [--git-mode MODE] [--replace-git-rules] [--git-only | --packages | --groups LIST]"
+  echo "usage: $INSTALL_COMMAND [--dry] [--config FILE] [--git-mode MODE] [--git-work-dirs LIST] [--replace-git-rules] [--git-only | --packages | --groups LIST]"
   echo "  --git-mode none|personal|work|both  (none leaves all Git settings untouched)"
-  echo "  --replace-git-rules permits replacing custom Git directory rules with ~/git/work/."
+  echo "  --git-work-dirs LIST sets comma-separated work directories (default: ~/git/work/)."
+  echo "  Work and both modes create missing work directories."
+  echo "  --replace-git-rules permits replacing existing directory rules without prompting."
   echo "  --git-only updates Git settings and identities without installing packages."
   echo "  common is always included. Optional groups: dev,infra,ai,docs"
   echo "  macOS also supports cask,vscode (requires an installed VS Code)."
@@ -60,6 +63,11 @@ while [[ $# -gt 0 ]]; do
     --dry) DRY=true ;;
     --git-only) GIT_ONLY=true ;;
     --replace-git-rules) REPLACE_GIT_RULES=true ;;
+    --git-work-dirs)
+      [[ $# -ge 2 && -n $2 && $2 != -* ]] || { usage >&2; exit 2; }
+      GIT_WORK_DIRS_ARG=$2; shift ;;
+    --git-work-dirs=) usage >&2; exit 2 ;;
+    --git-work-dirs=*) GIT_WORK_DIRS_ARG=${1#*=} ;;
     --git-mode)
       [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
       GIT_MODE_ARG=$2; shift ;;
@@ -368,22 +376,22 @@ select_git_mode() {
         fi ;;
     esac
     if [[ -t 0 ]] && ! $DRY; then
-      echo "Git 설정을 선택하세요."
-      echo "  0) 건너뛰기 (기존 설정 유지)"
-      echo "  1) 개인만 (회사 경로 제외)"
-      echo "  2) 회사만 (~/git/work/)"
-      echo "  3) 둘 다 (회사 경로 외에는 개인)"
+      echo "Choose a Git identity setup."
+      echo "  0) Skip (keep existing settings)"
+      echo "  1) Personal only (exclude work directories)"
+      echo "  2) Work only (in work directories)"
+      echo "  3) Both (work in selected directories, personal elsewhere)"
       case "$default" in
         none) choice=0 ;; personal) choice=1 ;; work) choice=2 ;; both) choice=3 ;;
       esac
       while :; do
-        answer=$(ask "선택 [$choice]") || { GIT_MODE=none; break; }
+        answer=$(ask "Choice [$choice]") || { GIT_MODE=none; break; }
         case "${answer:-$default}" in
           0|none) GIT_MODE=none; break ;;
           1|personal) GIT_MODE=personal; break ;;
           2|work) GIT_MODE=work; break ;;
           3|both) GIT_MODE=both; break ;;
-          *) echo "  0~3 중 하나를 선택하세요." >&2 ;;
+          *) echo "  Enter a number from 0 to 3." >&2 ;;
         esac
       done
     else
@@ -394,7 +402,7 @@ select_git_mode() {
   case "$GIT_MODE" in
     none) echo "Git settings: skipped (existing files unchanged)" ;;
     personal|work|both)
-      for src in git/gitconfig git/identity-work-guard git/check-work-identity git/gitignore_global; do
+      for src in git/gitconfig git/identity-work-guard git/gitignore_global; do
         require_file "$src"
       done ;;
     *) echo "Unknown Git mode: $GIT_MODE" >&2; usage >&2; exit 2 ;;
@@ -435,10 +443,10 @@ read_identity() {
     return 0
   fi
   if [[ -t 0 ]] && ! $DRY; then
-    local label=개인
-    if [[ $role == work ]]; then label=회사; fi
-    [[ -n $name ]] || name=$(ask_until "$label 커밋 이름" is_name)
-    [[ -n $email ]] || email=$(ask_until "$label 커밋 이메일" is_email)
+    local label=Personal
+    if [[ $role == work ]]; then label=Work; fi
+    [[ -n $name ]] || name=$(ask_until "$label Git name" is_name)
+    [[ -n $email ]] || email=$(ask_until "$label Git email" is_email)
   fi
   if ! is_name "$name" || ! is_email "$email"; then
     echo "Incomplete $role Git identity. Supply both name and email." >&2
@@ -466,33 +474,121 @@ write_identity() {
   echo "  create: $dst"
 }
 
+# Accept literal directory names only. Git would interpret patterns in gitdir/i.
+normalize_work_dirs() {
+  local input=$1 dir parent suffix result=""
+  local -a entries
+  [[ $input != *[[:cntrl:]]* && $input != *, ]] || return 1
+  IFS=, read -r -a entries <<< "$input"
+  for dir in "${entries[@]}"; do
+    dir=${dir#"${dir%%[! ]*}"}
+    dir=${dir%"${dir##*[! ]}"}
+    case "$dir" in
+      '~/'*) dir="$HOME/${dir#\~/}" ;;
+      /*) ;;
+      *) return 1 ;;
+    esac
+    case "$dir/" in */./*|*/../*) return 1 ;; esac
+    while [[ $dir == *//* ]]; do dir=${dir//\/\//\/}; done
+    # Git matches the physical gitdir. Resolve existing parents, even if
+    # the requested directory has not been created yet.
+    parent=${dir%/}
+    suffix=""
+    while [[ -n $parent && ! -d $parent ]]; do
+      [[ ! -e $parent && ! -L $parent ]] || return 1
+      suffix="/${parent##*/}$suffix"
+      parent=${parent%/*}
+    done
+    parent=$(cd -P "${parent:-/}" && pwd -P) || return 1
+    dir="${parent%/}$suffix"
+    case "$dir" in
+      ''|"$HOME"|*'*'*|*'?'*|*'['*|*']'*|*'"'*|*'\'*|*','*|*[[:cntrl:]]*) return 1 ;;
+    esac
+    if [[ $dir == "$HOME"/* ]]; then dir="~/${dir#"$HOME"/}"; fi
+    [[ ,$result, != *",$dir/,"* ]] || continue
+    result="${result:+$result,}$dir/"
+  done
+  [[ -n $result ]] || return 1
+  printf '%s\n' "$result"
+}
+
+select_work_dirs() {
+  local rules="$GIT_CONFIG_DIR/identity" saved="" input interactive=false
+  input=${GIT_WORK_DIRS_ARG:-${GIT_WORK_DIRS:-}}
+  if [[ -z $input ]]; then
+    if [[ -f $rules ]]; then
+      # Suggest existing paths, including those from older installer versions.
+      saved=$(sed -n 's|^\[includeIf "gitdir/i:\([^"]*\)"\]$|\1|p' "$rules" | paste -sd, -)
+    fi
+    if [[ -z $saved ]] || ! normalize_work_dirs "$saved" >/dev/null; then saved='~/git/work/'; fi
+    if [[ -t 0 ]] && ! $DRY; then interactive=true; fi
+  fi
+  while :; do
+    if $interactive; then
+      input=$(ask "Work directories (comma-separated) [$saved]") || { GIT_MODE=none; return 0; }
+    fi
+    if GIT_WORK_DIRS=$(normalize_work_dirs "${input:-$saved}"); then break; fi
+    echo "Enter literal paths starting with ~/ or /, separated by commas. Avoid wildcards and .." >&2
+    $interactive || return 2
+  done
+  echo "Work directories: $GIT_WORK_DIRS"
+}
+
+# Only create directories once the selected identities and rules are approved.
+create_work_dirs() {
+  local dir
+  local -a dirs
+  IFS=, read -r -a dirs <<< "$GIT_WORK_DIRS"
+  for dir in "${dirs[@]}"; do
+    if [[ $dir == '~/'* ]]; then dir="$HOME/${dir#\~/}"; fi
+    [[ ! -d $dir ]] || continue
+    if $DRY; then
+      echo "  [dry] create work directory: $dir"
+    else
+      mkdir -p "$dir"
+      echo "  created work directory: $dir"
+    fi
+  done
+}
+
 identity_rules() {
-  local prefix="${1:-}"
+  local dir prefix="${1:-}"
+  local -a dirs
+  IFS=, read -r -a dirs <<< "$GIT_WORK_DIRS"
   printf '[dotfiles]\n\tmode = %s\n' "$GIT_MODE"
   if [[ $GIT_MODE != work ]]; then
     printf '[include]\n\tpath = %sidentity-personal\n' "$prefix"
   fi
-  printf '[includeIf "gitdir/i:~/git/work/"]\n'
-  printf '\tpath = %sidentity-work-guard\n' "$prefix"
-  if [[ $GIT_MODE != personal ]]; then
-    printf '\tpath = %sidentity-work\n' "$prefix"
-  fi
+  for dir in "${dirs[@]}"; do
+    printf '[includeIf "gitdir/i:%s"]\n' "$dir"
+    printf '\tpath = %sidentity-work-guard\n' "$prefix"
+    if [[ $GIT_MODE != personal ]]; then
+      printf '\tpath = %sidentity-work\n' "$prefix"
+    fi
+  done
 }
 
 # Only the known templates (including the previous absolute paths) can be
 # regenerated without asking. A mode change alone is safe.
 custom_git_rules() {
-  local file saved rules="$GIT_CONFIG_DIR/identity"
+  local file saved includes rules="$GIT_CONFIG_DIR/identity"
   for file in "$HOME/.gitconfig" "$HOME/.gitconfig-identity" "$GIT_CONFIG_DIR/config"; do
     [[ -f $file ]] || continue
-    if grep -Eiq '^[[:space:]]*\[[[:space:]]*includeif[[:space:].]' "$file"; then return 0; fi
+    # An ordinary include can itself contain conditional identity rules.
+    command -v git >/dev/null || return 0
+    includes=$(git config --file "$file" --no-includes --get-regexp '^include(if\..*)?\.path$' 2>/dev/null) || {
+      [[ $? == 1 ]] || return 0
+    }
+    [[ -n $includes ]] || continue
+    if [[ $file == "$GIT_CONFIG_DIR/config" && $includes == 'include.path identity' ]]; then continue; fi
+    return 0
   done
   [[ -e $rules || -L $rules ]] || return 1
   [[ -f $rules && ! -L $rules ]] || return 0
   saved=$(git config --file "$rules" --get dotfiles.mode 2>/dev/null || true)
   case "$saved" in personal|work|both) ;; *) return 0 ;; esac
   if GIT_MODE=$saved identity_rules | cmp -s - "$rules"; then return 1; fi
-  if [[ $GIT_CONFIG_DIR == "$HOME/.config/git" ]] &&
+  if [[ $GIT_WORK_DIRS == '~/git/work/' && $GIT_CONFIG_DIR == "$HOME/.config/git" ]] &&
      GIT_MODE=$saved identity_rules '~/.config/git/' | cmp -s - "$rules"; then return 1; fi
   return 0
 }
@@ -504,11 +600,13 @@ protect_git_rules() {
     GIT_MODE=none
     return 0
   fi
+  select_work_dirs
+  [[ $GIT_MODE != none ]] || return 0
   if ! $REPLACE_GIT_RULES && custom_git_rules; then
-    echo "기존 Git 규칙을 교체하면 ~/git/work/ 밖의 회사 저장소에 개인 신원이 적용될 수 있습니다." >&2
+    echo "Replacing your Git rules may apply your personal identity to repositories outside the selected work directories." >&2
     local reply=""
     if [[ -t 0 ]] && ! $DRY; then
-      reply=$(ask "기존 Git 규칙을 백업하고 교체할까요? [y/N]") || reply=""
+      reply=$(ask "Back up and replace the existing Git rules? [y/N]") || reply=""
     fi
     case "$reply" in
       y|Y|yes|YES) ;;
@@ -527,6 +625,7 @@ setup_git() {
   fi
   if [[ $GIT_MODE != personal ]]; then
     read_identity work "${GIT_ORG_ACCOUNT:-}" "${GIT_ORG_NAME:-}" "${GIT_ORG_EMAIL:-}"
+    create_work_dirs
   fi
 
   if ! $DRY; then
@@ -534,7 +633,6 @@ setup_git() {
     if [[ $GIT_MODE != work ]]; then write_identity personal "$GIT_PERSONAL_NAME" "$GIT_PERSONAL_EMAIL"; fi
     if [[ $GIT_MODE != personal ]]; then write_identity work "$GIT_ORG_NAME" "$GIT_ORG_EMAIL"; fi
   fi
-  copy git/check-work-identity "$GIT_CONFIG_DIR/check-work-identity"
   copy git/identity-work-guard "$GIT_CONFIG_DIR/identity-work-guard"
   if [[ -f $rules && ! -L $rules ]] && identity_rules | cmp -s - "$rules"; then
     echo "  unchanged: $rules"
@@ -549,6 +647,10 @@ setup_git() {
   copy git/gitconfig "$GIT_CONFIG_DIR/config"
   copy git/gitignore_global "$GIT_CONFIG_DIR/ignore"
 
+  # Retire only the previous installer's helpers after replacing its config.
+  for f in "$GIT_CONFIG_DIR/check-work-identity" "$GIT_CONFIG_DIR/work-hooks"; do
+    if [[ -f $f ]] && grep -q '^# Git 2\.54+ ' "$f"; then stash_existing "$f"; fi
+  done
   for f in "$HOME/.gitconfig" "$HOME/.gitignore_global" "$HOME/.gitconfig-identity"; do
     stash_existing "$f"
   done

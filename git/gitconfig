@@ -12,11 +12,6 @@
 [include]
 	path = identity
 
-# Git 2.54+ runs this alongside hooks in the repository's own hooks directory.
-[hook "dotfiles-work-identity"]
-	event = prepare-commit-msg
-	command = "bash \"${XDG_CONFIG_HOME:-$HOME/.config}/git/check-work-identity\""
-
 [pull]
 	rebase = true
 

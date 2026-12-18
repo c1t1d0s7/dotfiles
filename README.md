@@ -94,7 +94,7 @@ Homebrew를 설치합니다. 기본 경로는 `/home/linuxbrew/.linuxbrew`입니
 ### 설정 경로와 백업
 
 설치기는 설정 파일을 **복사**합니다. 아래의 `~/.config`는 기본 경로입니다.
-`XDG_CONFIG_HOME`을 지정하면 Git 설정과 훅, Zsh 플러그인과 사용자 설정, Oh My Posh가
+`XDG_CONFIG_HOME`을 지정하면 Git 설정, Zsh 플러그인과 사용자 설정, Oh My Posh가
 그 경로를 사용합니다. 설치할 때와 새 셸을 시작할 때 같은 절대 경로를 사용하세요.
 `.zshenv`와 `.zshrc`는 홈에 두고, VS Code와 Rex는 macOS의 앱별 설정 위치를 사용합니다.
 
@@ -133,8 +133,7 @@ git/
 ├── gitconfig               → ~/.config/git/config
 ├── gitignore_global        → ~/.config/git/ignore
 │   (설치 시 생성)           → ~/.config/git/identity (모드와 경로 규칙)
-├── identity-work-guard     → ~/.config/git/identity-work-guard
-└── check-work-identity     → ~/.config/git/check-work-identity
+└── identity-work-guard     → ~/.config/git/identity-work-guard
 rex/
 ├── settings.swift          macOS에서 Rex 외관 설정 및 백업
 └── dracula.json            Dracula 색상표
@@ -205,8 +204,25 @@ brew bundle install --file=brewfiles/Brewfile.cask-vscode
 
 ### Git 신원 설정
 
-터미널에서 설치하면 Git 설정을 선택합니다. 기본 회사 경로는 **`~/git/work/`**입니다.
-하위 디렉터리에 팀이나 프로젝트별로 저장소를 나눠도 같은 회사 신원을 사용합니다.
+터미널에서 Git 설정을 선택한 다음 회사 저장소를 둘 상위 경로를 입력합니다.
+첫 설치의 기본값은 **`~/git/work/`**입니다. 여러 경로를 입력하면 각 경로 아래에서 같은 회사 신원을 사용합니다.
+
+```text
+Choose a Git identity setup.
+  0) Skip (keep existing settings)
+  1) Personal only (exclude work directories)
+  2) Work only (in work directories)
+  3) Both (work in selected directories, personal elsewhere)
+  Choice [0]: 3
+  Work directories (comma-separated) [~/git/work/]: ~/projects/work, ~/projects/archive
+```
+
+경로는 `~/` 또는 `/`로 시작하며 쉼표로 구분합니다. 경로 안의 공백은 그대로 입력합니다.
+쉼표가 포함된 경로, 와일드카드, `..`는 사용할 수 없습니다. 심볼릭 링크는 실제 경로로 저장합니다.
+`work`와 `both`는 신원 확인 후 없는 회사 경로와 상위 디렉터리를 만듭니다.
+기존 파일이나 저장소는 옮기지 않으며 `git init`도 실행하지 않습니다.
+`personal`과 `none`에서는 회사 디렉터리를 만들지 않고 `--dry`에서는 생성 계획만 표시합니다.
+재설치 시 Enter를 누르면 저장된 경로를 유지합니다. `personal`에서도 개인 신원을 제외할 회사 경로를 지정하며 `none`은 질문을 건너뜁니다.
 
 | 선택 | `--git-mode` | 회사 경로 | 그 밖의 경로 |
 |---|---|---|---|
@@ -215,13 +231,14 @@ brew bundle install --file=brewfiles/Brewfile.cask-vscode
 | 2. 회사만 | `work` | 회사 | 기본 커밋 차단 |
 | 3. 둘 다 | `both` | 회사 | 개인 |
 
-`none`은 Git 설정·ignore·신원·훅 파일을 수정하거나 백업하지 않습니다. Git 프로그램과
+`none`은 Git 설정·ignore·신원 파일을 수정하거나 백업하지 않습니다. Git 프로그램과
 셸 플러그인 설치는 그대로 진행합니다. 이전 설정을 해제하는 옵션이 아니므로 기존 규칙은 계속 유효합니다.
 다른 모드로 전환해도 사용하지 않는 신원 파일을 지우지 않습니다.
 
-기존 `identity`가 설치기의 표준 규칙과 다르거나 Git 설정에 별도의 `includeIf`가 있으면
-교체 여부를 한 번 더 묻습니다. **Enter, 비대화형 설치, 미리보기에서는 기존 Git 설정과 훅을 보존**합니다.
-새 규칙으로 바꾸면 `both` 모드에서 `~/git/work/` 밖의 회사 저장소에도 개인 신원이 적용됩니다.
+회사 경로 목록이 바뀌거나 기존 `identity`에 사용자 지정 규칙이 있으면 교체 여부를 한 번 더 묻습니다.
+기존 Git 설정이 별도의 `include` 또는 `includeIf`로 다른 파일을 읽을 때도 확인합니다.
+교체를 확인할 때 **Enter를 누르면 기존 규칙을 유지**합니다. 비대화형 설치에서도 명시적으로 교체를 지정하지 않으면 기존 규칙을 유지하고 새 회사 디렉터리를 만들지 않습니다.
+새 규칙으로 바꾸면 `both` 모드에서 선택한 경로 밖의 회사 저장소에도 개인 신원이 적용됩니다.
 저장소 위치를 먼저 확인하세요. `GIT_CONFIG_GLOBAL`이 지정된 경우에는 Git 설정을 건너뜁니다.
 
 Git의 [디렉터리 조건](https://git-scm.com/docs/git-config#_conditional_includes)인
@@ -233,9 +250,8 @@ Git의 [디렉터리 조건](https://git-scm.com/docs/git-config#_conditional_in
 - `identity-personal`과 `identity-work`는 이름과 이메일을 저장하는 로컬 파일입니다.
 - 회사 경로에서 `identity-work-guard`가 개인 기본값을 지우고, 회사 모드가 켜져 있을 때만
   `identity-work`를 읽습니다. `user.useConfigOnly`는 Git의 자동 추정을 막습니다.
-- 저장소별 설정이나 환경변수가 신원을 재정의할 수 있습니다. Git 2.54 이상에서는
-  [설정 기반 훅](https://git-scm.com/docs/git-hook/2.54.0)이 회사 경로에서 커밋 실행자와
-  회사 신원이 일치하는지 추가로 검사합니다. 기존 저장소 훅과 cherry-pick의 원작성자는 유지합니다.
+- 저장소별 설정이나 환경변수로 이름과 이메일을 지정하면 해당 값이 우선합니다.
+  설치기는 커밋 훅을 등록하지 않으며, 저장소에 직접 설정한 훅은 그대로 유지합니다.
 
 ### Git 설정 선택과 자동 설치
 
@@ -253,17 +269,24 @@ Enter는 표시된 기본값을 선택합니다. 이전 선택이 있으면 그 
 ./install_linux.sh --git-only --git-mode work
 ./install_linux.sh --git-mode none
 
-# 기존 회사 경로를 ~/git/work/로 교체할 때만 사용
-./install_macos.sh --git-only --git-mode both --replace-git-rules --dry
+# 두 경로를 회사용으로 지정
+./install_macos.sh --git-only --git-mode both --git-work-dirs '~/projects/work,~/projects/archive'
+
+# 기존 회사 경로를 명시적으로 교체할 때 미리보기
+./install_linux.sh --git-only --git-mode both --git-work-dirs '~/git/work/' --replace-git-rules --dry
 ```
 
 모드는 `--git-mode`, 환경변수 `GIT_MODE`, `install.conf`의 `GIT_MODE`, 메뉴 순서로 결정합니다.
+회사 경로는 `--git-work-dirs`, 환경변수 `GIT_WORK_DIRS`, `install.conf`의 `GIT_WORK_DIRS` 순으로 확인합니다.
+세 가지가 모두 없으면 저장된 경로 또는 기본값을 제안합니다. 비대화형으로 기존 규칙을 교체할 때는
+`--replace-git-rules`가 필요합니다.
 선택한 신원의 이름·이메일은 환경변수, 설정 파일, 기존 역할별 파일, 이전 계정별 파일 순으로 찾습니다.
 기존 정보가 없으면 대화형으로 묻습니다. 비대화형에서 선택한 신원 정보가 부족하면 Git 설정을 바꾸기 전에 중단합니다.
 
 ```bash
 # install.conf 예시 (Git 추적 제외)
 GIT_MODE=both
+GIT_WORK_DIRS='~/projects/work,~/projects/archive'
 GIT_PERSONAL_NAME="Your Name"
 GIT_PERSONAL_EMAIL=you@example.com
 GIT_ORG_NAME="Your Name"
