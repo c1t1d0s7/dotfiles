@@ -616,18 +616,25 @@ protect_git_rules() {
   fi
 }
 
-setup_git() {
+# Finish all Git prompts before installing packages or fetching plugins.
+collect_git_settings() {
+  select_git_mode
+  protect_git_rules
   [[ $GIT_MODE != none ]] || return 0
-  local f rules="$GIT_CONFIG_DIR/identity" tmp
-  echo "Git settings: $GIT_MODE"
   if [[ $GIT_MODE != work ]]; then
     read_identity personal "${GIT_PERSONAL_ACCOUNT:-}" "${GIT_PERSONAL_NAME:-}" "${GIT_PERSONAL_EMAIL:-}"
   fi
   if [[ $GIT_MODE != personal ]]; then
     read_identity work "${GIT_ORG_ACCOUNT:-}" "${GIT_ORG_NAME:-}" "${GIT_ORG_EMAIL:-}"
-    create_work_dirs
   fi
+  echo "Git settings: $GIT_MODE"
+}
 
+# A fresh Linux installation may only have Git after package installation.
+apply_git_settings() {
+  [[ $GIT_MODE != none ]] || return 0
+  local f rules="$GIT_CONFIG_DIR/identity" tmp
+  if [[ $GIT_MODE != personal ]]; then create_work_dirs; fi
   if ! $DRY; then
     mkdir -p "$GIT_CONFIG_DIR"
     if [[ $GIT_MODE != work ]]; then write_identity personal "$GIT_PERSONAL_NAME" "$GIT_PERSONAL_EMAIL"; fi
@@ -662,11 +669,10 @@ echo "platform: $PLATFORM"
 $DRY && echo "(dry run — no changes)"
 echo
 
-select_git_mode
-protect_git_rules
+collect_git_settings
 
 if $GIT_ONLY; then
-  setup_git
+  apply_git_settings
   [[ ! -d "$BACKUP" ]] || echo "backups: $BACKUP"
   exit 0
 fi
@@ -714,10 +720,8 @@ for entry in "${REPOS[@]}"; do
 done
 echo
 
-setup_git
-echo
-
 echo "config files:"
+apply_git_settings
 setup_rex
 for entry in "${FILES[@]}"; do
   copy "${entry%%:*}" "${entry#*:}"

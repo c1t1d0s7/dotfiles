@@ -31,6 +31,18 @@ for file in "${files[@]}"; do
   mkdir -p "$HOME/${file%/*}"
   echo "# $file" > "$HOME/$file"
 done
+# Missing work details must stop a full install before any side effects.
+if ./install_macos.sh --git-mode both </dev/null > "$tmp/missing" 2>&1; then
+  echo "Expected an incomplete work identity to stop installation" >&2
+  exit 1
+fi
+grep -q 'Incomplete work Git identity' "$tmp/missing"
+if grep -q '^packages:' "$tmp/missing"; then exit 1; fi
+test ! -e "$HOME/.dotfiles-backup"
+test ! -e "$HOME/git/work"
+test ! -e "$HOME/.config/git/identity-personal"
+test "$(cat "$HOME/.oh-my-zsh/custom/local.zsh")" = '# .oh-my-zsh/custom/local.zsh'
+
 ./install_macos.sh --dry </dev/null > "$tmp/dry"
 test ! -e "$HOME/.dotfiles-backup"
 ./install_macos.sh </dev/null > "$tmp/first"
