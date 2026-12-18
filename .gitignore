@@ -1,6 +1,7 @@
 # Generated Git identity files.
 git/gitconfig-*
 git/identity*
+!git/identity-work-guard
 
 # Local installer variables.
 install.conf
@@ -9,7 +10,8 @@ install.conf
 .env
 *.key
 *.pem
-**/hosts.yml          # GitHub CLI OAuth token
+# GitHub CLI OAuth token
+**/hosts.yml
 **/credentials
 **/*token*
 

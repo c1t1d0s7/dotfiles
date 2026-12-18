@@ -1,0 +1,4 @@
+brew "go"
+brew "powershell"
+brew "wimlib"
+go "golang.org/x/tools/gopls"

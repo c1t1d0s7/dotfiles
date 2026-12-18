@@ -2,16 +2,20 @@
 	defaultBranch = main
 
 [user]
-	# Identities are injected per ~/git/<account>/ by the include below.
 	useConfigOnly = true
 
 [core]
 	pager = less -FRX
 	autocrlf = input
 
-# Generated identity and includeIf rules.
+# The installer selects identities by directory in this local file.
 [include]
-	path = ~/.config/git/identity
+	path = identity
+
+# Git 2.54+ runs this alongside hooks in the repository's own hooks directory.
+[hook "dotfiles-work-identity"]
+	event = prepare-commit-msg
+	command = "bash \"${XDG_CONFIG_HOME:-$HOME/.config}/git/check-work-identity\""
 
 [pull]
 	rebase = true

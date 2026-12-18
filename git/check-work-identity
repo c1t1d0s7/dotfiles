@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Git 2.54+ prepare-commit-msg hook. Check the committer, not the original
+# author of a cherry-pick. Do not rely on the guard itself being present.
+set -eu
+# Linked worktrees use the Git directory of their main checkout.
+gitdir=$(git rev-parse --absolute-git-dir)
+shopt -s nocasematch
+case "$gitdir" in
+  "$HOME"/git/work/*) ;;
+  *) exit 0 ;;
+esac
+shopt -u nocasematch
+
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/git"
+identity="$dir/identity-work"
+name=$(git config --file "$identity" --get user.name || true)
+email=$(git config --file "$identity" --get user.email || true)
+actual=$(git var GIT_COMMITTER_IDENT)
+mode=$(git config --file "$dir/identity" --get dotfiles.mode || true)
+if [[ ( $mode != work && $mode != both ) || ! -s $dir/identity-work-guard || ! $name =~ [^[:space:]] ||
+      ! $email =~ ^[^@[:space:]\<\>]+@[^@[:space:]\<\>]+\.[^@[:space:]\<\>]+$ ||
+      $actual != "$name <$email> "* ]]; then
+  echo "Company commit blocked. Check $identity, the guard and local Git overrides." >&2
+  exit 1
+fi

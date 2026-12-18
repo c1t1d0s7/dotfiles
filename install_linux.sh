@@ -7,22 +7,6 @@ DOTFILES=""
 if [[ -n "$SCRIPT_PATH" ]]; then
   DOTFILES="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 fi
-DRY=false
-ARGS=("$@")
-
-# Validate options before installing packages.
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --dry) DRY=true ;;
-    --config)
-      [[ $# -ge 2 ]] || { echo "usage: $0 [--dry] [--config FILE]" >&2; exit 2; }
-      shift ;;
-    --config=*) ;;
-    *) echo "usage: $0 [--dry] [--config FILE]" >&2; exit 2 ;;
-  esac
-  shift
-done
-
 [[ "$(uname -s)" == Linux && -r /etc/os-release ]] || {
   echo "install_linux.sh is for Linux" >&2
   exit 1
@@ -52,21 +36,16 @@ if [[ -z "$DOTFILES" || ! -f "$DOTFILES/install_common.sh" ]]; then
   }
 
   if [[ -t 2 ]]; then
-    bash "$SOURCE_DIR/install_linux.sh" "${ARGS[@]}" </dev/tty
+    bash "$SOURCE_DIR/install_linux.sh" "$@" </dev/tty
   else
-    bash "$SOURCE_DIR/install_linux.sh" "${ARGS[@]}"
+    bash "$SOURCE_DIR/install_linux.sh" "$@"
   fi
   exit
 fi
 
-PACKAGES=(git zsh neovim fzf curl unzip ca-certificates coreutils less)
-if [[ "$LINUX_FAMILY" == rocky ]]; then
-  PACKAGES+=(util-linux-user)
-fi
-
 run_as_root() {
-  if (( EUID == 0 )); then
-    "$@"
+  if $DRY; then
+    echo "  [dry] sudo $*"
   elif command -v sudo >/dev/null; then
     sudo "$@"
   else
@@ -75,116 +54,58 @@ run_as_root() {
   fi
 }
 
-ensure_rocky_repositories() {
-  local repository=crb
-  if [[ "${VERSION_ID%%.*}" == 8 ]]; then
-    repository=powertools
-  fi
-
-  if $DRY; then
-    rpm -q epel-release >/dev/null 2>&1 \
-      || echo "  [dry] dnf install: epel-release"
-    echo "  [dry] enable: $repository"
-    return 0
-  fi
-
-  rpm -q epel-release >/dev/null 2>&1 \
-    || run_as_root dnf install -y epel-release
-
-  if command -v crb >/dev/null; then
-    run_as_root crb enable
-    return 0
-  fi
-
-  run_as_root dnf install -y dnf-plugins-core
-  run_as_root dnf config-manager --set-enabled "$repository"
-}
-
-install_linux_packages() {
+# Keep the login shell in /etc/shells even if Homebrew is unavailable.
+prepare_linux() {
   local package
+  local -a packages=(git zsh curl file ca-certificates coreutils less unzip)
   local -a missing=()
-
-  for package in "${PACKAGES[@]}"; do
-    case "$LINUX_FAMILY" in
-      debian)
-        dpkg-query -W -f='${Status}' "$package" 2>/dev/null \
-          | grep -q '^install ok installed$' || missing+=("$package")
-        ;;
-      rocky)
-        rpm -q "$package" >/dev/null 2>&1 || missing+=("$package")
-        ;;
-    esac
-  done
-
-  if (( ${#missing[@]} == 0 )); then
-    echo "  installed: ${PACKAGES[*]}"
-    return 0
-  fi
-
-  if [[ "$LINUX_FAMILY" == rocky ]]; then
-    ensure_rocky_repositories
-  fi
-
-  if $DRY; then
-    if [[ "$LINUX_FAMILY" == debian ]]; then
-      echo "  [dry] apt-get install: ${missing[*]}"
-    else
-      echo "  [dry] dnf install: ${missing[*]}"
-    fi
-    return 0
-  fi
-
   if [[ "$LINUX_FAMILY" == debian ]]; then
-    run_as_root apt-get update
-    run_as_root apt-get install -y "${missing[@]}"
+    packages+=(build-essential procps)
   else
-    run_as_root dnf install -y "${missing[@]}"
-  fi
-}
-
-install_oh_my_posh() {
-  local installer
-
-  if [[ -x "$HOME/.local/bin/oh-my-posh" ]] || command -v oh-my-posh >/dev/null; then
-    echo "  installed: oh-my-posh"
-    return 0
+    packages+=(gcc gcc-c++ make glibc-devel patch procps-ng util-linux-user)
   fi
 
-  if $DRY; then
-    echo "  [dry] install: oh-my-posh -> $HOME/.local/bin/oh-my-posh"
-    return 0
+  for package in "${packages[@]}"; do
+    if [[ "$LINUX_FAMILY" == debian ]]; then
+      dpkg-query -W -f='${Status}' "$package" 2>/dev/null \
+        | grep -q '^install ok installed$' || missing+=("$package")
+    else
+      rpm -q "$package" >/dev/null 2>&1 || missing+=("$package")
+    fi
+  done
+  if (( ${#missing[@]} )); then
+    if [[ "$LINUX_FAMILY" == debian ]]; then
+      run_as_root apt-get update
+      run_as_root apt-get install -y "${missing[@]}"
+    else
+      run_as_root dnf install -y "${missing[@]}"
+    fi
   fi
 
-  if ! mkdir -p "$HOME/.local/bin"; then
-    echo "failed to create $HOME/.local/bin" >&2
-    return 1
+  if [[ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]] && ! command -v brew >/dev/null; then
+    if $DRY; then
+      echo "  [dry] install Homebrew in /home/linuxbrew/.linuxbrew"
+    else
+      local installer
+      installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
+      /bin/bash -c "$installer"
+    fi
   fi
-
-  installer="$(mktemp "${TMPDIR:-/tmp}/oh-my-posh-install.XXXXXX")"
-  if ! curl -fsSL https://ohmyposh.dev/install.sh -o "$installer"; then
-    rm -f "$installer"
-    return 1
-  fi
-  if ! bash "$installer" -d "$HOME/.local/bin"; then
-    rm -f "$installer"
-    return 1
-  fi
-  rm -f "$installer"
-  echo "  install: oh-my-posh"
 }
 
 configure_login_shell() {
   local target_user zsh_bin current_shell reply=""
   target_user="$(id -un)"
-  zsh_bin="$(command -v zsh || true)"
+  zsh_bin=/usr/bin/zsh
+  [[ ! -x /bin/zsh || -x $zsh_bin ]] || zsh_bin=/bin/zsh
 
-  if [[ -z "$zsh_bin" ]]; then
+  if ! $DRY && [[ ! -x "$zsh_bin" ]]; then
     echo "zsh was not found; the login shell was not changed" >&2
     return 1
   fi
 
   current_shell="$(getent passwd "$target_user" 2>/dev/null | awk -F: '{print $7}' || true)"
-  if [[ "$current_shell" == "$zsh_bin" ]]; then
+  if [[ "$current_shell" == "$zsh_bin" || "$current_shell" -ef "$zsh_bin" ]]; then
     echo "login shell: $zsh_bin"
     return 0
   fi
@@ -225,17 +146,17 @@ configure_login_shell() {
   esac
 }
 
-echo "linux packages:"
-install_linux_packages
-echo
+case "$(uname -m)" in
+  x86_64|aarch64|arm64) ;;
+  *) echo "Homebrew requires 64-bit ARM or x86_64 Linux" >&2; exit 1 ;;
+esac
+if (( EUID == 0 )); then
+  echo "Run as your regular user. Only system packages and chsh use sudo." >&2
+  exit 1
+fi
 
-echo "oh-my-posh:"
-install_oh_my_posh
-echo
-
-DOTFILES_INSTALL_TARGET=linux \
-DOTFILES_INSTALL_COMMAND=./install_linux.sh \
-  "$DOTFILES/install_common.sh" "${ARGS[@]}"
-
-echo
-configure_login_shell
+DOTFILES_INSTALL_TARGET=linux
+DOTFILES_INSTALL_COMMAND=./install_linux.sh
+DOTFILES_AUTO_PACKAGES=true
+# shellcheck source=install_common.sh
+source "$DOTFILES/install_common.sh"

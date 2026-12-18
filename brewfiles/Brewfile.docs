@@ -1,0 +1,6 @@
+brew "ghostscript"
+brew "hugo"
+brew "marp-cli"
+brew "pandoc"
+brew "poppler"
+brew "typst"

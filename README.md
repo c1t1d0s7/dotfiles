@@ -4,79 +4,99 @@ macOS와 Ubuntu, Debian, Rocky Linux에서 사용하는 개발 환경 설정.
 
 ## 설치
 
-### curl로 설치
+두 OS 모두 Homebrew로 CLI를 설치합니다. Linux에서는 Homebrew가 없으면 설치하고,
+macOS에서는 [Homebrew](https://brew.sh/)를 먼저 준비합니다.
+설치 스크립트는 일반 사용자로 실행하세요. `--dry`는 패키지 설치와 파일 변경을 미리 보여줍니다.
 
-macOS:
+### 기본 설치 범위
+
+| 용도 | 파일 | Linux 기본 | macOS 기본 |
+|---|---|---|---|
+| 공통 CLI (`common`) | `Brewfile` | 포함 | 포함 |
+| macOS CLI | `brewfiles/Brewfile.macos` | 제외 | 포함 |
+| Go, gopls, PowerShell, wimlib (`dev`) | `brewfiles/Brewfile.dev` | 포함 | 포함 |
+| AWS, Kubernetes, Ansible, Terraform 등 (`infra`) | `brewfiles/Brewfile.infra` | 포함 | 포함 |
+| 로컬 LLM (`ai`) | `brewfiles/Brewfile.ai` | 선택 | 포함 |
+| 조판·문서·출판 (`docs`) | `brewfiles/Brewfile.docs` | 선택 | 포함 |
+| macOS 앱·폰트 및 Rex 외관 (`cask`) | `brewfiles/Brewfile.cask` | 제외 | 포함 |
+| Quarto | `brewfiles/Brewfile.cask-docs` | 제외 | `docs`와 `cask` 동시 선택 시 |
+| VS Code 확장과 설정 (`vscode`) | `brewfiles/Brewfile.vscode` | 제외 | VS Code가 있을 때만 |
+
+공통 CLI에는 Git, Neovim, fzf, Oh My Posh, bat, eza, htop, jq, yq, tmux 등이 있습니다.
+macOS에서는 추가로 시스템 관리용 CLI와 Homebrew Zsh를 설치합니다.
+`cask` 그룹에는 기본 터미널로 사용하는 Rex(`rex-app`)가 포함됩니다.
+`container`는 Apple Silicon과 macOS 26 이상에서만 포함합니다.
+
+`--groups`는 **선택할 묶음 전체**를 쉼표로 지정합니다. 공통 CLI와 해당 OS의 필수 항목은
+항상 포함합니다. 선택에서 뺀 도구나 기존 설정 파일을 삭제하지 않습니다.
+Linux에 `cask`나 `vscode`를 지정하면 설치 전에 종료합니다.
 
 ```bash
-# Preview changes.
-curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_macos.sh | bash -s -- --dry
-
-# Install.
-curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_macos.sh | bash
+./install_linux.sh --dry --groups dev,infra,docs
+./install_linux.sh --groups dev,infra,docs  # 기본 구성에 문서 도구 추가
+./install_linux.sh --groups common          # 공통 CLI만 설치
+./install_macos.sh --groups dev,infra,cask  # AI, 문서, VS Code 제외
 ```
 
-Linux (Ubuntu, Debian, Rocky Linux):
+### curl로 설치
 
 ```bash
-# Preview changes.
-curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_linux.sh | bash -s -- --dry
+# macOS
+curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_macos.sh | bash -s -- --dry
+curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_macos.sh | bash
 
-# Install.
+# Linux
+curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_linux.sh | bash -s -- --dry
 curl -fsSL https://raw.githubusercontent.com/c1t1d0s7/dotfiles/main/install_linux.sh | bash
 ```
 
-각 스크립트는 `main` 브랜치의 나머지 파일을 임시 디렉터리에 내려받고 종료할 때
-삭제합니다. macOS에서는 Homebrew가 미리 설치되어 있어야 하며 curl 설치 시
-`Brewfile`도 함께 적용합니다. 실행 전에 내용을 확인하려면 파이프 이후를 빼고 실행하세요.
+두 스크립트 모두 `main`을 임시 디렉터리에 받아 설정과 패키지를 적용합니다.
+`bash -s -- --groups dev,infra`처럼 옵션을 넘길 수 있습니다.
+파이프 뒤의 명령을 빼면 실행 전에 설치 스크립트를 확인할 수 있습니다.
 
-로컬에서 설정을 수정하거나 커밋하려면 아래처럼 저장소를 클론해 설치합니다.
-
-### macOS
+### 로컬에서 설치
 
 ```bash
 git clone https://github.com/c1t1d0s7/dotfiles.git
 cd dotfiles
-./install_macos.sh --dry     # Preview changes.
-./install_macos.sh           # Install configs, Oh My Zsh, and plugins.
-brew bundle install --file=Brewfile  # Install Homebrew packages.
-```
 
-### Linux
+# macOS
+./install_macos.sh --dry --packages
+./install_macos.sh --packages
 
-리포를 받기 위한 `git`만 먼저 준비합니다.
-
-```bash
-# Ubuntu / Debian
-sudo apt-get update && sudo apt-get install -y git
-
-# Rocky Linux
-sudo dnf install -y git
-
-git clone https://github.com/c1t1d0s7/dotfiles.git
-cd dotfiles
+# Linux
 ./install_linux.sh --dry
 ./install_linux.sh
 ```
 
-Linux에서는 `install_linux.sh`가 배포판을 감지해 빠진 `git`, `zsh`, `neovim`, `fzf`, `curl`,
-`unzip`, `ca-certificates`, `coreutils`, `less`를 APT 또는 DNF로 설치합니다. Rocky Linux에서는
-`chsh`를 제공하는 `util-linux-user`도 설치하고, `neovim`과 `fzf`를 위해 EPEL과
-CRB(Rocky 8은 PowerTools)를 활성화합니다.
-Oh My Posh는 [공식 Linux 설치 스크립트](https://ohmyposh.dev/docs/installation/linux)로
-`~/.local/bin/oh-my-posh`에 설치합니다. `Brewfile`, Ghostty, VS Code 설정은 적용하지 않습니다.
-프롬프트 아이콘을 표시하려면 접속하는 터미널에 Nerd Font가 필요합니다.
+macOS에서 로컬로 `./install_macos.sh`만 실행하면 기존처럼 설정과 플러그인을 적용하고
+패키지 설치 명령을 안내합니다. `--packages`나 `--groups`를 지정하면 패키지도 설치합니다.
+Linux에서는 로컬과 curl 설치 모두 패키지를 설치합니다. 자동 설치는 `brew bundle install --no-upgrade`를
+사용하므로 이미 설치된 항목의 일괄 업그레이드를 건너뜁니다.
 
-Linux의 기본 로그인 셸은 보통 Bash이므로 zsh도 설치 대상입니다. 설치가 끝나면 로그인 셸을
-zsh로 변경할지 `[Y/n]`으로 확인하며 기본값은 변경입니다. 스크립트 자체는 `sudo` 없이 실행하고,
-선택하면 `chsh` 단계만 sudo로 처리합니다. 적용하려면 로그아웃 후 다시 로그인해야 합니다.
-비대화형 환경에서는 변경하지 않고 직접 실행할 명령을 출력합니다.
+### Linux 준비 사항
 
-git 커밋 신원(계정·이름·이메일)은 실행 중에 물어봅니다. 미리 파일이나 환경변수로
-넘기려면 [git 신원 설정](#git-신원-설정)을 참고하세요.
+Ubuntu, Debian, Rocky Linux의 64비트 ARM 및 x86_64 환경을 대상으로 합니다.
+`curl`로 설치할 때는 curl과 tar, 클론할 때는 git을 먼저 준비하세요.
+APT 또는 DNF로 시스템 Zsh, Git, [Homebrew 빌드 도구](https://docs.brew.sh/Homebrew-on-Linux)
+등 필요한 패키지만 준비한 뒤 [공식 설치 스크립트](https://github.com/Homebrew/install)로
+Homebrew를 설치합니다. 기본 경로는 `/home/linuxbrew/.linuxbrew`입니다.
+시스템 패키지 설치와 Homebrew 초기화 시 sudo 권한이 필요할 수 있습니다.
 
-리포 파일을 홈으로 **복사**합니다(심볼릭 링크가 아닙니다). git 설정만 `~/.config/git/` 아래로 갑니다.
-서드파티 플러그인은 리포 밖, `~/.config/zsh` 아래로 직접 받습니다.
+설치 마지막에 시스템 Zsh를 로그인 셸로 지정할지 묻습니다. 동의하면 `sudo chsh`를 실행하며
+다음 로그인부터 적용됩니다. 비대화형 환경에서는 명령만 안내합니다.
+프롬프트 아이콘을 보려면 SSH에 사용하는 터미널에 Nerd Font를 설정하세요.
+기존 설치의 `~/.local/bin/oh-my-posh`가 남아 있으면 Homebrew보다 우선하므로
+`type -a oh-my-posh`로 실행 경로를 확인하세요.
+
+대화형 설치에서는 [Git 설정 방식](#git-신원-설정)을 먼저 선택합니다. 선택한 신원의 이름과 이메일만 확인합니다.
+
+### 설정 경로와 백업
+
+설치기는 설정 파일을 **복사**합니다. 아래의 `~/.config`는 기본 경로입니다.
+`XDG_CONFIG_HOME`을 지정하면 Git 설정과 훅, Zsh 플러그인과 사용자 설정, Oh My Posh가
+그 경로를 사용합니다. 설치할 때와 새 셸을 시작할 때 같은 절대 경로를 사용하세요.
+`.zshenv`와 `.zshrc`는 홈에 두고, VS Code와 Rex는 macOS의 앱별 설정 위치를 사용합니다.
 
 두 설치 스크립트가 공통으로 받아오는 것:
 
@@ -84,13 +104,16 @@ git 커밋 신원(계정·이름·이메일)은 실행 중에 물어봅니다. �
   프롬프트·플러그인은 물론 `$ZSH_CUSTOM/*.zsh`의 alias까지 통째로 안 뜹니다.
 - **zsh 플러그인 3개** → `~/.config/zsh/plugins/`
 
-이미 있으면 `git pull`로 갱신하므로 재실행해도 안전합니다.
-하나가 실패해도 나머지와 설정 파일 복사는 그대로 진행하고, 마지막에 몇 개 실패했는지 알려주며 exit 1 합니다.
+기존 Git 저장소는 `git pull --ff-only`로 갱신합니다. 같은 위치에 직접 만든 폴더가 있으면
+새 복제본을 준비한 뒤 기존 폴더를 백업합니다. 복제에 실패하면 기존 폴더를 유지하고
+나머지 설정을 진행한 뒤 종료 코드 1을 반환합니다.
 
-프롬프트 엔진 **oh-my-posh**는 macOS에서는 `Brewfile`, Linux에서는 공식 설치
-스크립트로 설치하고, 이 리포의 설정을 `~/.config/oh-my-posh/config.omp.json`으로 복사합니다.
+두 OS 모두 공통 `Brewfile`에서 Oh My Posh를 설치하고 프롬프트 설정을
+`~/.config/oh-my-posh/config.omp.json`으로 복사합니다.
 
-기존 파일은 덮어쓰지 않고 `~/.dotfiles-backup/<타임스탬프>/`로 옮깁니다.
+백업이 필요하면 실행마다 `~/.dotfiles-backup/<날짜-시각>.<고유값>/`을 만들고
+홈 디렉터리 기준으로 원래 경로를 보존합니다. 예를 들어 기존 Git 설정은 백업 디렉터리의
+`.config/git/config`로 이동합니다. 홈 밖의 XDG 경로는 백업 디렉터리의 `xdg-config/` 아래에 보존합니다.
 
 ## 구조
 
@@ -108,12 +131,18 @@ oh-my-posh/
 └── config.omp.json         → ~/.config/oh-my-posh/config.omp.json
 git/
 ├── gitconfig               → ~/.config/git/config
-└── gitignore_global        → ~/.config/git/ignore
-ghostty/config.ghostty       → ~/.config/ghostty/       macOS에서만
-vscode/                                                macOS에서만
+├── gitignore_global        → ~/.config/git/ignore
+│   (설치 시 생성)           → ~/.config/git/identity (모드와 경로 규칙)
+├── identity-work-guard     → ~/.config/git/identity-work-guard
+└── check-work-identity     → ~/.config/git/check-work-identity
+rex/
+├── settings.swift          macOS에서 Rex 외관 설정 및 백업
+└── dracula.json            Dracula 색상표
+vscode/                                                macOS에서 vscode 선택 및 앱 설치 시
 ├── settings.json           → ~/Library/Application Support/Code/User/settings.json
 └── keybindings.json        → ~/Library/Application Support/Code/User/keybindings.json
-Brewfile                                       macOS 패키지·VS Code 확장 목록
+Brewfile                                       공통 CLI
+brewfiles/Brewfile.*                           OS·용도별 추가 패키지
 install_macos.sh                               macOS 설치 진입점
 install_linux.sh                               Ubuntu/Debian/Rocky 설치 진입점
 install_common.sh                              공통 설치 로직
@@ -126,27 +155,34 @@ install_common.sh                              공통 설치 로직
 └── plugins/{zsh-autosuggestions,zsh-completions,zsh-syntax-highlighting}/
 ```
 
-### ghostty 설정이 `~/.config/ghostty/`에 있는 이유 (macOS)
+### Rex 설정 (macOS)
 
-ghostty는 설정을 **두 곳에서 읽고 나중 것이 이깁니다** — XDG 경로
-(`$XDG_CONFIG_HOME/ghostty/` 또는 `~/.config/ghostty/`)를 먼저, macOS의
-`~/Library/Application Support/com.mitchellh.ghostty/`를 나중에 읽습니다.
+`cask`를 선택하면 설치된 Rex에 Dracula 다크 테마와 JetBrainsMono Nerd Font Mono 22pt,
+패널 유리 효과와 간격을 적용합니다. 앱이 없으면 설정을 건너뜁니다. `--packages`로
+설치할 때는 앱과 글꼴을 설치한 뒤 적용합니다. 실행 중인 Rex는 자동으로 종료하지 않습니다.
 
-그래서 `install_macos.sh`가 Application Support 쪽 파일을 백업으로 치웁니다. 남겨두면
-`~/.config/ghostty/`에 둔 설정이 통째로 가려집니다. git과 똑같은 함정입니다.
+`rex/settings.swift`는 외관 항목만 읽고 바뀌는 값만 기록합니다. 같은 색상의 Dracula가 있으면
+그 테마를 재사용하고 다른 테마는 유지합니다. 변경 전에 기존 외관 설정을
+`~/.dotfiles-backup/rex-<고유값>/appearance.plist`에 백업합니다.
+서버, 세션, 단축키와 `init.lua`는 건드리지 않습니다.
 
-파일명은 `config.ghostty`입니다. ghostty 1.2.3부터 바뀐 이름이고 그 전에는
-`config`였습니다 — 예전 이름의 파일도 같이 치웁니다.
+```bash
+# Rex 외관만 확인하거나 적용 (Xcode Command Line Tools 필요)
+swift rex/settings.swift --dry
+swift rex/settings.swift --apply
+```
 
-### VS Code 설정이 `~/Library/Application Support/`에 있는 이유 (macOS)
+### VS Code 설정 (macOS)
 
-**VS Code는 macOS에서 XDG를 보지 않습니다.** `~/.config/Code`를 만들어도 읽지 않고,
-사용자 설정 경로는 `~/Library/Application Support/Code/User/` 한 곳뿐입니다. ghostty·git처럼
-`~/.config` 아래로 맞출 수가 없어서 이것만 경로가 다릅니다.
+설치기는 `code` 명령 또는 `/Applications`, `~/Applications` 아래의 VS Code 앱을 찾습니다.
+없으면 설정·단축키·확장을 모두 건너뜁니다. 앱 자체는 별도 파일로 설치할 수 있습니다.
 
-**확장(extension)은 이 디렉터리가 아니라 `Brewfile`이 관리합니다.** `brew bundle dump`가
-설치된 확장을 `vscode "publisher.name"` 줄로 뽑아주고, `brew bundle install`이 그대로 깝니다.
-확장을 추가·삭제했으면 설정 파일이 아니라 Brewfile을 다시 dump 하세요.
+```bash
+brew bundle install --file=brewfiles/Brewfile.cask-vscode
+./install_macos.sh --groups vscode
+```
+
+확장 목록은 `brewfiles/Brewfile.vscode`에서 관리합니다.
 
 두 파일 모두 JSONC라 **주석을 써도 됩니다.** 설정 UI에서 값을 바꿔도 VS Code가 주석을
 지우지 않습니다. 다만 UI로 새로 추가한 항목은 파일 **맨 끝에** 붙으므로, 리포로 되가져올 때
@@ -167,139 +203,84 @@ ghostty는 설정을 **두 곳에서 읽고 나중 것이 이깁니다** — XDG
 `snippets/`, `profiles/`, `globalStorage/` 등 나머지는 추적하지 않습니다 — 대부분 VS Code가
 스스로 쓰는 상태 파일입니다. 스니펫을 관리하고 싶어지면 `install_common.sh`의 `FILES`에 줄을 더하세요.
 
-### git 설정이 `~/.config/git/`에 있는 이유
+### Git 신원 설정
 
-홈 최상위에 Git 설정 파일을 늘어놓는 대신 한 디렉터리로 모았습니다.
-파일명은 git이 정한 규약을 그대로 씁니다:
+터미널에서 설치하면 Git 설정을 선택합니다. 기본 회사 경로는 **`~/git/work/`**입니다.
+하위 디렉터리에 팀이나 프로젝트별로 저장소를 나눠도 같은 회사 신원을 사용합니다.
 
-| 파일 | 비고 |
-|---|---|
-| `config` | `~/.gitconfig`와 **둘 다 읽히고** `~/.gitconfig`가 이깁니다 |
-| `ignore` | `core.excludesFile`의 기본값 — 설정 줄 자체가 필요 없습니다 |
+| 선택 | `--git-mode` | 회사 경로 | 그 밖의 경로 |
+|---|---|---|---|
+| 0. 건너뛰기 | `none` | 기존 설정 유지 | 기존 설정 유지 |
+| 1. 개인만 | `personal` | 기본 커밋 차단 | 개인 |
+| 2. 회사만 | `work` | 회사 | 기본 커밋 차단 |
+| 3. 둘 다 | `both` | 회사 | 개인 |
 
-첫 줄이 중요합니다. **`~/.gitconfig`가 남아 있으면 여기 설정이 통째로 가려집니다.**
-그래서 설치 스크립트가 예전 위치의 파일들을 백업으로 치웁니다. 신원 파일은 버리지 않고
-새 위치로 옮기므로 다시 입력할 필요가 없습니다 — 예전 구조의 '기본 신원'만 어느 계정
-것인지 정보가 없어서 한 번 물어봅니다.
+`none`은 Git 설정·ignore·신원·훅 파일을 수정하거나 백업하지 않습니다. Git 프로그램과
+셸 플러그인 설치는 그대로 진행합니다. 이전 설정을 해제하는 옵션이 아니므로 기존 규칙은 계속 유효합니다.
+다른 모드로 전환해도 사용하지 않는 신원 파일을 지우지 않습니다.
 
-`~/.gitconfig`가 없으면 `git config --global`도 `~/.config/git/config`에 씁니다.
+기존 `identity`가 설치기의 표준 규칙과 다르거나 Git 설정에 별도의 `includeIf`가 있으면
+교체 여부를 한 번 더 묻습니다. **Enter, 비대화형 설치, 미리보기에서는 기존 Git 설정과 훅을 보존**합니다.
+새 규칙으로 바꾸면 `both` 모드에서 `~/git/work/` 밖의 회사 저장소에도 개인 신원이 적용됩니다.
+저장소 위치를 먼저 확인하세요. `GIT_CONFIG_GLOBAL`이 지정된 경우에는 Git 설정을 건너뜁니다.
 
-> `XDG_CONFIG_HOME`을 `~/.config`가 아닌 값으로 쓰면 git이 이 파일들을 못 찾습니다.
-> 리포에 경로가 문자열로 박혀 있어 자동으로 따라가지 않습니다. 설치 스크립트가 경고합니다.
+Git의 [디렉터리 조건](https://git-scm.com/docs/git-config#_conditional_includes)인
+`includeIf "gitdir/i:…"`로 대소문자 구분 없이 저장소의 실제 Git 디렉터리를 검사합니다.
+원격 주소, 포크 여부, SSH 키는 신원을 결정하지 않습니다. `both`에서 회사 저장소를
+`~/tmp/`에 클론하면 **개인 신원**이 적용됩니다. 연결된 worktree는 주 저장소의 Git 디렉터리를 따릅니다.
 
-### git 신원 설정
+- `~/.config/git/identity`에 선택한 모드와 경로 규칙을 생성합니다.
+- `identity-personal`과 `identity-work`는 이름과 이메일을 저장하는 로컬 파일입니다.
+- 회사 경로에서 `identity-work-guard`가 개인 기본값을 지우고, 회사 모드가 켜져 있을 때만
+  `identity-work`를 읽습니다. `user.useConfigOnly`는 Git의 자동 추정을 막습니다.
+- 저장소별 설정이나 환경변수가 신원을 재정의할 수 있습니다. Git 2.54 이상에서는
+  [설정 기반 훅](https://git-scm.com/docs/git-hook/2.54.0)이 회사 경로에서 커밋 실행자와
+  회사 신원이 일치하는지 추가로 검사합니다. 기존 저장소 훅과 cherry-pick의 원작성자는 유지합니다.
 
-GitHub 계정과 SSH 키는 하나입니다. **리포의 위치가 커밋 이름·이메일을 정합니다.**
+### Git 설정 선택과 자동 설치
 
-계정(또는 조직) 하나당 신원 하나입니다. 이름 하나가 세 곳을 동시에 정합니다:
-
-| | |
-|---|---|
-| `~/git/<계정>/` | 이 아래 리포만 그 신원으로 커밋됩니다 |
-| `~/.config/git/identity-<계정>` | 그 계정의 이름·이메일 |
-| `github.com/<계정>/` | 디렉터리 이름 = GitHub 계정/조직 이름 |
-
-**기본 신원은 없습니다.** `~/git/<등록한 계정>/` 밖에서는 커밋이 거부됩니다:
-
-```
-$ git commit -m "..."          # From ~/tmp/scratch.
-fatal: no email was given and auto-detection is disabled
-```
-
-의도한 동작입니다. 회사 리포를 엉뚱한 곳에 클론했을 때 **조용히 개인 이메일로
-커밋되는 것**보다 멈추는 편이 낫습니다. 잘못 박힌 신원은 rebase로만 고칠 수 있습니다.
-
-막혔을 때 대처는 둘입니다. 리포를 `~/git/<계정>/` 아래로 옮기거나, 그 리포에만
-지정하는 것입니다:
+Enter는 표시된 기본값을 선택합니다. 이전 선택이 있으면 그 모드를 제안합니다.
+처음에는 입력한 이름·이메일 변수에 맞춰 모드를 제안하며, 입력값이 없으면 `0`입니다.
+비대화형 설치와 `--dry`는 질문 없이 기본값을 사용합니다. `none`은 이전 선택을 갱신하지 않습니다.
 
 ```bash
-git config user.name  "Your Name"      # Do not add --global.
-git config user.email you@example.com
+# Git만 대화형으로 설정
+./install_macos.sh --git-only
+
+# 옵션으로 지정하면 메뉴 생략
+./install_macos.sh --git-only --git-mode both --dry
+./install_macos.sh --git-only --git-mode both
+./install_linux.sh --git-only --git-mode work
+./install_linux.sh --git-mode none
+
+# 기존 회사 경로를 ~/git/work/로 교체할 때만 사용
+./install_macos.sh --git-only --git-mode both --replace-git-rules --dry
 ```
 
-> git이 출력하는 안내는 `--global`을 쓰라고 합니다. 그대로 하면
-> `~/.config/git/config`에 쓰이는데, 이 파일은 리포에서 복사되므로 다음
-> 다음 설치 때 사라집니다. 게다가 전역 기본값이 생겨 위 안전장치가 무너집니다.
-
-막는 건 **커밋뿐**입니다. clone·fetch·push·status·log는 어디서든 정상입니다.
-
-설치 스크립트가 **변수로 받고, 비어 있는 값만 물어봅니다.**
-
-| 변수 | 값 |
-|---|---|
-| `GIT_PERSONAL_ACCOUNT` | 개인 GitHub 계정 (= `~/git/<계정>/`) |
-| `GIT_PERSONAL_NAME` | 커밋 이름 |
-| `GIT_PERSONAL_EMAIL` | 커밋 이메일 |
-| `GIT_ORG_ACCOUNT` | 조직 이름 (= `~/git/<조직>/`) |
-| `GIT_ORG_NAME` | 그 조직에서 쓸 커밋 이름 |
-| `GIT_ORG_EMAIL` | 그 조직에서 쓸 커밋 이메일 |
-
-우선순위는 **환경변수 > 설정 파일 > 입력**입니다. 셋 다 없으면 물어보고,
-비대화형(CI, `curl | bash`)에서 물어볼 수 없으면 그 항목을 건너뜁니다.
-Git identity가 필요 없으면 첫 `Your GitHub account` 질문에서 Enter를 눌러 전체 설정을
-건너뛸 수 있습니다. 이 경우 Git의 이름과 이메일은 생성하지 않습니다.
-
-**설정 파일**은 셸 조각이라 그대로 `source` 합니다. 기본 경로는 리포 안의
-`install.conf`이고 `.gitignore`에 걸려 있습니다:
+모드는 `--git-mode`, 환경변수 `GIT_MODE`, `install.conf`의 `GIT_MODE`, 메뉴 순서로 결정합니다.
+선택한 신원의 이름·이메일은 환경변수, 설정 파일, 기존 역할별 파일, 이전 계정별 파일 순으로 찾습니다.
+기존 정보가 없으면 대화형으로 묻습니다. 비대화형에서 선택한 신원 정보가 부족하면 Git 설정을 바꾸기 전에 중단합니다.
 
 ```bash
-cat > install.conf <<'EOF'
-GIT_PERSONAL_ACCOUNT=c1t1d0s7
+# install.conf 예시 (Git 추적 제외)
+GIT_MODE=both
 GIT_PERSONAL_NAME="Your Name"
 GIT_PERSONAL_EMAIL=you@example.com
-GIT_ORG_ACCOUNT=acme-labs
 GIT_ORG_NAME="Your Name"
 GIT_ORG_EMAIL=you@company.example
-EOF
-
-./install_macos.sh                          # Reads install.conf automatically.
-./install_macos.sh --config ~/my.conf       # Use another file.
-DOTFILES_CONF=~/my.conf ./install_macos.sh  # Or set it through the environment.
 ```
 
-Linux에서는 위 명령의 `./install_macos.sh`를 `./install_linux.sh`로 바꿉니다.
+`--config ~/my.conf` 또는 `DOTFILES_CONF=~/my.conf`로 설정 파일을 지정할 수 있습니다.
+셸 코드로 읽으므로 신뢰하는 파일만 사용하세요. `GIT_PERSONAL_ACCOUNT`와 `GIT_ORG_ACCOUNT`는
+이전 계정별 신원 파일을 찾을 때만 사용합니다.
 
-> `source` 이므로 파일 안의 임의의 명령이 실행됩니다. 남이 준 파일을 그냥 넘기지 마세요.
-> `--config`로 지정한 파일이 없으면 조용히 넘어가지 않고 `exit 2` 합니다.
+실제 커밋 신원은 저장소 안에서 확인합니다.
 
-한 번에 지정할 수 있는 조직은 하나입니다. **둘 이상은 대화형으로 계속 물어봅니다** —
-엔터로 끝낼 때까지 반복합니다:
-
+```bash
+git config --show-origin --get user.email
+git var GIT_AUTHOR_IDENT
+git var GIT_COMMITTER_IDENT
 ```
-git identity:
-  One identity per GitHub account or organization. The name you enter sets
-  both ~/git/<name>/ and the identity file — repos elsewhere cannot commit.
-  Your GitHub account (empty to skip): c1t1d0s7
-    Commit name for c1t1d0s7: Your Name
-    Commit email for c1t1d0s7: you@example.com
-
-  Organization on GitHub (empty to skip): acme-labs
-    Commit name for acme-labs: Your Name
-    Commit email for acme-labs: you@company.example
-
-  Organization on GitHub (empty to finish):
-```
-
-계정 이름은 GitHub 규약으로 검증합니다 — 영숫자와 하이픈, 하이픈으로 시작·끝 불가,
-39자 이하. 첫 질문에서 Enter를 누르면 설정을 건너뛰고, 계정을 선택한 뒤의 이름과 이메일은
-빈 값으로 저장하지 않습니다. 형식이 틀리면 다시 물어봅니다.
-
-`~/.config/git/identity`가 이미 있으면 묻지 않고 넘어갑니다. 다시 설정하려면 그 파일을
-지우고 재실행하세요.
-
-생성 결과는 이렇게 생겼습니다:
-
-```ini
-# ~/.config/git/identity — no default [user].
-[includeIf "gitdir:~/git/c1t1d0s7/"]
-	path = ~/.config/git/identity-c1t1d0s7
-
-[includeIf "gitdir:~/git/acme-labs/"]
-	path = ~/.config/git/identity-acme-labs
-```
-
-`~/.config/git/config`가 `[include]`로 이 파일을 항상 걸고, `user.useConfigOnly = true`가
-폴백을 막습니다. git이 이메일을 `사용자@호스트명`으로 지어내는 걸 막는 설정입니다.
 
 ### zsh 파일이 나뉜 이유
 
@@ -321,11 +302,11 @@ oh-my-zsh는 `$ZSH_CUSTOM/*.zsh`를 알파벳 순으로 자동 소싱합니다(�
 
 파일명 앞의 번호는 소싱 순서용입니다.
 
-### Homebrew completion (macOS)
+### Homebrew 자동완성
 
-로그인 셸은 `/bin/zsh`(애플 시스템 zsh)입니다. homebrew가 설치한 zsh를 로그인 셸로 쓰면
-`$HOMEBREW_PREFIX/share/zsh/site-functions`가 기본 `fpath`에 들어가지만, 시스템 zsh는 아닙니다.
-그래서 `.zshrc`가 `oh-my-zsh.sh` 소싱 **전에** 이 경로를 직접 넣어줍니다.
+`.zshenv`가 Linux와 macOS의 기본 Homebrew 설치 경로를 감지합니다.
+시스템 Zsh에서도 자동완성을 사용할 수 있도록 `.zshrc`가 `oh-my-zsh.sh`를 읽기 전에
+`$HOMEBREW_PREFIX/share/zsh/site-functions`를 `fpath`에 추가합니다.
 빠뜨리면 `gh`, `argocd`, `eksctl`, `istioctl`, `k9s` 등의 completion이 조용히 안 먹습니다.
 
 ## 관리
@@ -349,14 +330,29 @@ cp ~/.zshrc zsh/zshrc && git diff
 # Copy VS Code settings changed through the UI.
 cp "$HOME/Library/Application Support/Code/User/settings.json" vscode/settings.json && git diff
 
-# Refresh packages and VS Code extensions.
-brew bundle dump --force --file=Brewfile
+# Review installed packages and edit the corresponding Brewfile.
+brew bundle dump --file=-
+
+# Update one group.
+brew bundle install --file=brewfiles/Brewfile.docs
 
 # Update plugins.
 ./install_macos.sh
 ```
 
+## 설치 테스트
+
+`./tests/git-identity.sh`는 임시 저장소에서 신원 선택과 커밋 차단을 검증합니다.
+`./tests/installer.sh`는 로컬 저장소를 사용해 백업, 재설치, 복제 실패 시 원본 보존을 검증합니다.
+두 테스트 모두 임시 홈에서 실행하며 기존 경로 보호와 사용자 지정 XDG 경로도 검사합니다.
+macOS에서는 `./tests/rex.sh`로 새 테마 적용, 기존 테마 보존, 반복 실행을 메모리에서 검증합니다.
+어느 테스트도 패키지를 설치하거나 실제 Rex 설정을 변경하지 않습니다.
+
 ## 주의
+
+- `brew bundle dump --force --file=Brewfile`은 모든 항목을 공통 목록에 덮어씁니다.
+  변경 사항은 각 용도별 파일에 반영하세요. 개별 목록으로 `brew bundle cleanup`을 실행하면
+  다른 묶음에 속한 패키지까지 제거 대상으로 잡힐 수 있습니다.
 
 - `.gitignore`에 토큰류 패턴이 있지만, 커밋 전 `git diff --cached` 확인 습관을 들이세요.
 - `~/.aws`, `~/.kube`, `~/.ssh`, `~/.config/gh`는 의도적으로 추적하지 않습니다.

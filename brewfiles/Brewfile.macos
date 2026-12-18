@@ -1,0 +1,5 @@
+brew "container" if Hardware::CPU.arm? && MacOS.version >= :tahoe
+brew "iproute2mac"
+brew "mole"
+brew "vfkit"
+brew "zsh"

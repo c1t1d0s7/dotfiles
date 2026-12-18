@@ -1,7 +1,9 @@
 # Environment shared by all zsh invocations.
 
-# Detect Apple Silicon or Intel Homebrew.
-if [[ -x /opt/homebrew/bin/brew ]]; then
+# Detect the default Homebrew prefix, including non-interactive SSH sessions.
+if [[ "$OSTYPE" == linux* && -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+  export HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
+elif [[ -x /opt/homebrew/bin/brew ]]; then
   export HOMEBREW_PREFIX=/opt/homebrew
 elif [[ -x /usr/local/bin/brew ]]; then
   export HOMEBREW_PREFIX=/usr/local

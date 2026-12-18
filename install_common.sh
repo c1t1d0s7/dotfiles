@@ -3,27 +3,18 @@
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+BACKUP=""
 DRY=false
+GIT_ONLY=false
+REPLACE_GIT_RULES=false
+GIT_MODE_ARG=""
 
 # Environment > config file > prompt.
-CONF_VARS="GIT_PERSONAL_ACCOUNT GIT_PERSONAL_NAME GIT_PERSONAL_EMAIL
+CONF_VARS="GIT_MODE GIT_PERSONAL_ACCOUNT GIT_PERSONAL_NAME GIT_PERSONAL_EMAIL
 GIT_ORG_ACCOUNT GIT_ORG_NAME GIT_ORG_EMAIL"
 
 CONF="${DOTFILES_CONF:-$DOTFILES/install.conf}"
 CONF_GIVEN=false
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --dry) DRY=true ;;
-    --config)
-      [[ $# -ge 2 ]] || { echo "usage: $0 [--dry] [--config FILE]" >&2; exit 2; }
-      CONF="$2"; CONF_GIVEN=true; shift ;;
-    --config=*) CONF="${1#*=}"; CONF_GIVEN=true ;;
-    *) echo "usage: $0 [--dry] [--config FILE]" >&2; exit 2 ;;
-  esac
-  shift
-done
 
 # Internal override used by the OS-specific entry points.
 PLATFORM="${DOTFILES_INSTALL_TARGET:-}"
@@ -47,6 +38,67 @@ case "$PLATFORM" in
     ;;
 esac
 
+usage() {
+  echo "usage: $INSTALL_COMMAND [--dry] [--config FILE] [--git-mode MODE] [--replace-git-rules] [--git-only | --packages | --groups LIST]"
+  echo "  --git-mode none|personal|work|both  (none leaves all Git settings untouched)"
+  echo "  --replace-git-rules permits replacing custom Git directory rules with ~/git/work/."
+  echo "  --git-only updates Git settings and identities without installing packages."
+  echo "  common is always included. Optional groups: dev,infra,ai,docs"
+  echo "  macOS also supports cask,vscode (requires an installed VS Code)."
+  echo "  --groups replaces the default selection and implies --packages."
+  echo "  default groups: $DEFAULT_BUNDLES"
+}
+
+DEFAULT_BUNDLES=dev,infra
+if [[ $PLATFORM == macos ]]; then
+  DEFAULT_BUNDLES+=,ai,docs,cask,vscode
+fi
+BUNDLES=$DEFAULT_BUNDLES
+AUTO_PACKAGES=${DOTFILES_AUTO_PACKAGES:-false}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry) DRY=true ;;
+    --git-only) GIT_ONLY=true ;;
+    --replace-git-rules) REPLACE_GIT_RULES=true ;;
+    --git-mode)
+      [[ $# -ge 2 && -n $2 ]] || { usage >&2; exit 2; }
+      GIT_MODE_ARG=$2; shift ;;
+    --git-mode=) usage >&2; exit 2 ;;
+    --git-mode=*) GIT_MODE_ARG=${1#*=} ;;
+    --packages) AUTO_PACKAGES=true ;;
+    --groups|--config)
+      [[ $# -ge 2 && -n $2 && $2 != -* ]] || { usage >&2; exit 2; }
+      if [[ $1 == --groups ]]; then
+        BUNDLES=$2; AUTO_PACKAGES=true
+      else
+        CONF=$2; CONF_GIVEN=true
+      fi
+      shift ;;
+    --groups=*) BUNDLES=${1#*=}; AUTO_PACKAGES=true ;;
+    --config=*) CONF=${1#*=}; CONF_GIVEN=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# Validate the full selection before installing system packages or copying files.
+if [[ ! $BUNDLES =~ ^[a-z]+(,[a-z]+)*$ ]]; then
+  usage >&2
+  exit 2
+fi
+IFS=, read -r -a selected <<< "$BUNDLES"
+for group in "${selected[@]}"; do
+  case "$group" in
+    common|dev|infra|ai|docs) continue ;;
+    cask|vscode) if [[ $PLATFORM == macos ]]; then continue; fi ;;
+  esac
+  echo "Unsupported group on $PLATFORM: $group" >&2
+  exit 2
+done
+
+has_group() { [[ ",$BUNDLES," == *",$1,"* ]]; }
+
 # The config is sourced as shell code. Existing environment values win.
 load_conf() {
   local f="$1" v
@@ -66,11 +118,15 @@ load_conf() {
 CONF_LOADED=""
 load_conf "$CONF"
 
-GHOSTTY_DIR="$HOME/.config/ghostty"
-GHOSTTY_LEGACY_DIR="$HOME/Library/Application Support/com.mitchellh.ghostty"
-ZSH_CUSTOM_DIR="$HOME/.config/zsh"
-OH_MY_POSH_DIR="$HOME/.config/oh-my-posh"
-GIT_CONFIG_DIR="$HOME/.config/git"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+case "$CONFIG_HOME/" in
+  */../*|*/./*|//*) echo "Invalid XDG_CONFIG_HOME: $CONFIG_HOME" >&2; exit 2 ;;
+  /*) CONFIG_HOME=${CONFIG_HOME%/} ;;
+  *) echo "XDG_CONFIG_HOME must be an absolute path." >&2; exit 2 ;;
+esac
+ZSH_CUSTOM_DIR="$CONFIG_HOME/zsh"
+OH_MY_POSH_DIR="$CONFIG_HOME/oh-my-posh"
+GIT_CONFIG_DIR="$CONFIG_HOME/git"
 VSCODE_DIR="$HOME/Library/Application Support/Code/User"
 
 # Format: repository path:destination.
@@ -78,25 +134,137 @@ FILES=(
   "zsh/zshenv:$HOME/.zshenv"
   "zsh/zshrc:$HOME/.zshrc"
   "oh-my-posh/config.omp.json:$OH_MY_POSH_DIR/config.omp.json"
-  "git/gitconfig:$GIT_CONFIG_DIR/config"
-  "git/gitignore_global:$GIT_CONFIG_DIR/ignore"
 )
 
-if [[ "$PLATFORM" == macos ]]; then
-  FILES+=(
-    "ghostty/config.ghostty:$GHOSTTY_DIR/config.ghostty"
-    "vscode/settings.json:$VSCODE_DIR/settings.json"
-    "vscode/keybindings.json:$VSCODE_DIR/keybindings.json"
-  )
-fi
+# Some macOS installations have the application but no code symlink.
+find_vscode() {
+  local dir
+  if command -v code >/dev/null; then return 0; fi
+  for dir in /Applications "$HOME/Applications"; do
+    dir="$dir/Visual Studio Code.app/Contents/Resources/app/bin"
+    if [[ -x "$dir/code" ]]; then
+      export PATH="$dir:$PATH"
+      return 0
+    fi
+  done
+  return 1
+}
+
+setup_packages() {
+  local prefix group file
+  local -a files=(Brewfile)
+  if [[ $PLATFORM == linux ]]; then
+    prefix=/home/linuxbrew/.linuxbrew
+  else
+    prefix=/opt/homebrew
+    [[ -x $prefix/bin/brew ]] || prefix=/usr/local
+    files+=(brewfiles/Brewfile.macos)
+  fi
+  if [[ $PLATFORM == macos && -x $prefix/bin/brew ]]; then
+    export PATH="$prefix/bin:$prefix/sbin:$PATH"
+  fi
+
+  for group in dev infra ai docs cask; do
+    if has_group "$group"; then files+=("brewfiles/Brewfile.$group"); fi
+  done
+  if has_group cask; then
+    require_file rex/settings.swift
+    require_file rex/dracula.json
+    if has_group docs; then files+=(brewfiles/Brewfile.cask-docs); fi
+  fi
+  if has_group vscode; then
+    if find_vscode; then
+      files+=(brewfiles/Brewfile.vscode)
+      FILES+=(
+        "vscode/settings.json:$VSCODE_DIR/settings.json"
+        "vscode/keybindings.json:$VSCODE_DIR/keybindings.json"
+      )
+    else
+      echo "  skip: VS Code is not installed (settings and extensions)"
+    fi
+  fi
+
+  for file in "${files[@]}"; do require_file "$file"; done
+  for file in "${FILES[@]}"; do require_file "${file%%:*}"; done
+  if [[ $PLATFORM == linux ]]; then
+    prepare_linux
+    if [[ -x $prefix/bin/brew ]]; then
+      export PATH="$prefix/bin:$prefix/sbin:$PATH"
+    fi
+  fi
+
+  if ! command -v brew >/dev/null && ! $DRY; then
+    echo "Homebrew not found. See https://brew.sh" >&2
+    if $AUTO_PACKAGES; then return 1; fi
+  fi
+  for file in "${files[@]}"; do
+    if ! $AUTO_PACKAGES; then
+      echo "  [manual] brew bundle install --file=$DOTFILES/$file"
+    elif $DRY; then
+      echo "  [dry] brew bundle install --no-upgrade --file=$DOTFILES/$file"
+    else
+      echo "  install: $file"
+      brew bundle install --no-upgrade --file="$DOTFILES/$file"
+    fi
+  done
+}
+
+setup_rex() {
+  has_group cask || return 0
+  if [[ ! -d /Applications/Rex.app && ! -d "$HOME/Applications/Rex.app" ]]; then
+    if $DRY && $AUTO_PACKAGES; then
+      echo "  [dry] configure Rex after installation"
+    else
+      echo "  skip: Rex is not installed"
+    fi
+    return 0
+  fi
+  if $DRY; then
+    echo "  [dry] check Rex appearance (Dracula, JetBrainsMono Nerd Font Mono 22pt)"
+  else
+    /usr/bin/swift "$DOTFILES/rex/settings.swift" --apply
+  fi
+}
+
+# Keep the original home-relative path, even for identically named files.
+stash_existing() {
+  local src="$1" dest
+  [[ -e $src || -L $src ]] || return 0
+  if $DRY; then
+    echo "  [dry] move to backup: $src"
+    return 0
+  fi
+  if [[ -z $BACKUP ]]; then
+    mkdir -p "$HOME/.dotfiles-backup"
+    BACKUP=$(mktemp -d "$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
+  fi
+  case "$src" in
+    "$HOME"/*) dest="$BACKUP/${src#"$HOME"/}" ;;
+    "$CONFIG_HOME"/*) dest="$BACKUP/xdg-config/${src#"$CONFIG_HOME"/}" ;;
+    *) echo "Unexpected backup path: $src" >&2; return 1 ;;
+  esac
+  # Never write later backups through a directory symlink we just moved.
+  if [[ $src == "$ZSH_CUSTOM_DIR" && -L $src ]]; then dest+=.symlink; fi
+  if [[ -e $dest || -L $dest ]]; then
+    echo "Backup already exists: $dest" >&2
+    return 1
+  fi
+  mkdir -p "${dest%/*}"
+  mv "$src" "$dest"
+  echo "  backup: $src -> $dest"
+}
+
+require_file() {
+  if [[ ! -f "$DOTFILES/$1" || ! -r "$DOTFILES/$1" || ! -s "$DOTFILES/$1" ]]; then
+    echo "Missing, empty or unreadable required file: $1" >&2
+    return 1
+  fi
+}
 
 copy() {
   local src="$DOTFILES/$1" dst="$2"
 
-  if [[ ! -e "$src" ]]; then
-    echo "  skip (no source): $1"
-    return
-  fi
+  require_file "$1"
 
   # Replace legacy symlinks even when their contents match.
   if [[ -f "$dst" && ! -L "$dst" ]] && cmp -s "$src" "$dst"; then
@@ -116,11 +284,7 @@ copy() {
   fi
 
   # Move the destination first so cp never follows a legacy symlink.
-  if [[ -e "$dst" || -L "$dst" ]]; then
-    mkdir -p "$BACKUP"
-    mv "$dst" "$BACKUP/$(basename "$dst")"
-    echo "  backup: $dst -> $BACKUP/"
-  fi
+  stash_existing "$dst"
 
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
@@ -136,11 +300,16 @@ clone_or_pull() {
   name="$(basename "$dir")"
 
   if $DRY; then
-    [[ -d "$dir/.git" ]] && echo "  [dry] update: $name" || echo "  [dry] clone: $name"
+    if [[ -d "$dir/.git" || -f "$dir/.git" ]]; then
+      echo "  [dry] update: $name"
+    else
+      stash_existing "$dir"
+      echo "  [dry] clone: $name"
+    fi
     return
   fi
 
-  if [[ -d "$dir/.git" ]]; then
+  if [[ -d "$dir/.git" || -f "$dir/.git" ]]; then
     if git -C "$dir" pull -q --ff-only 2>/dev/null; then
       echo "  update: $name"
     else
@@ -150,10 +319,11 @@ clone_or_pull() {
   fi
 
   # Replace the target only after a successful clone.
-  local tmp="$dir.tmp.$$"
-  rm -rf "$tmp"
+  local tmp
+  mkdir -p "${dir%/*}"
+  tmp=$(mktemp -d "$dir.tmp.XXXXXXXX")
   if git clone -q --depth=1 "$url" "$tmp"; then
-    rm -rf "$dir"
+    stash_existing "$dir"
     mv "$tmp" "$dir"
     echo "  clone: $name"
   else
@@ -162,9 +332,6 @@ clone_or_pull() {
     FAILED=$((FAILED + 1))
   fi
 }
-
-# Git identities are scoped to ~/git/<account>/ with includeIf.
-IDENTITY="$GIT_CONFIG_DIR/identity"
 
 ask() {
   local reply=""
@@ -181,250 +348,229 @@ ask_until() {
   printf '%s\n' "$value"
 }
 
-get_field() {
-  local given="$1" prompt="$2" check="$3"
-  if [[ -n "$given" ]] && "$check" "$given"; then
-    printf '%s\n' "$given"
-    return 0
-  fi
-  $INTERACTIVE || return 1
-  ask_until "$prompt" "$check"
-}
+is_name()  { [[ $1 =~ [^[:space:]] && $1 != *$'\n'* && $1 != *$'\r'* ]] || { echo "  must not be empty" >&2; false; }; }
+is_email() { [[ $1 =~ ^[^@[:space:]\<\>]+@[^@[:space:]\<\>]+\.[^@[:space:]\<\>]+$ ]] || { echo "  not an email address" >&2; false; }; }
 
-get_optional_account() {
-  local given="$1" prompt="$2" value=""
-  if [[ -n "$given" ]] && is_account "$given"; then
-    printf '%s\n' "$given"
-    return 0
-  fi
-  $INTERACTIVE || return 1
-
-  while :; do
-    value="$(ask "$prompt")" || return 1
-    [[ -z "$value" ]] && return 1
-    if is_account "$value"; then
-      printf '%s\n' "$value"
-      return 0
+# A skipped install must not even migrate existing Git files.
+select_git_mode() {
+  local default=none answer saved="" choice src
+  GIT_MODE=${GIT_MODE_ARG:-${GIT_MODE:-}}
+  if [[ -z $GIT_MODE ]]; then
+    if [[ -r "$GIT_CONFIG_DIR/identity" ]] && command -v git >/dev/null; then
+      saved=$(git config --file "$GIT_CONFIG_DIR/identity" --get dotfiles.mode 2>/dev/null || true)
     fi
-  done
+    case "$saved" in
+      personal|work|both) default=$saved ;;
+      *)
+        if [[ -n ${GIT_PERSONAL_NAME:-}${GIT_PERSONAL_EMAIL:-} ]]; then default=personal; fi
+        if [[ -n ${GIT_ORG_NAME:-}${GIT_ORG_EMAIL:-} ]]; then
+          if [[ $default == personal ]]; then default=both; else default=work; fi
+        fi ;;
+    esac
+    if [[ -t 0 ]] && ! $DRY; then
+      echo "Git 설정을 선택하세요."
+      echo "  0) 건너뛰기 (기존 설정 유지)"
+      echo "  1) 개인만 (회사 경로 제외)"
+      echo "  2) 회사만 (~/git/work/)"
+      echo "  3) 둘 다 (회사 경로 외에는 개인)"
+      case "$default" in
+        none) choice=0 ;; personal) choice=1 ;; work) choice=2 ;; both) choice=3 ;;
+      esac
+      while :; do
+        answer=$(ask "선택 [$choice]") || { GIT_MODE=none; break; }
+        case "${answer:-$default}" in
+          0|none) GIT_MODE=none; break ;;
+          1|personal) GIT_MODE=personal; break ;;
+          2|work) GIT_MODE=work; break ;;
+          3|both) GIT_MODE=both; break ;;
+          *) echo "  0~3 중 하나를 선택하세요." >&2 ;;
+        esac
+      done
+    else
+      GIT_MODE=$default
+      if $DRY; then echo "  [dry] Git mode default: $default (interactive install asks)"; fi
+    fi
+  fi
+  case "$GIT_MODE" in
+    none) echo "Git settings: skipped (existing files unchanged)" ;;
+    personal|work|both)
+      for src in git/gitconfig git/identity-work-guard git/check-work-identity git/gitignore_global; do
+        require_file "$src"
+      done ;;
+    *) echo "Unknown Git mode: $GIT_MODE" >&2; usage >&2; exit 2 ;;
+  esac
 }
 
-is_name()  { [[ -n "$1" ]] || { echo "  must not be empty" >&2; false; }; }
-is_email() { [[ "$1" == *@*.* && "$1" != *" "* ]] || { echo "  not an email address" >&2; false; }; }
-is_account() {
-  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]] \
-    || { echo "  letters, digits and hyphens only, max 39, no leading/trailing hyphen" >&2; false; }
-}
+# Collect both requested pairs before changing any Git files. Legacy account
+# names are migration hints only. A disabled role is never read or overwritten.
+read_identity() {
+  local role="$1" account="$2" name="$3" email="$4" src
+  local dst="$GIT_CONFIG_DIR/identity-$role"
+  local -a candidates=("$dst")
+  if [[ $account =~ ^[A-Za-z0-9-]+$ ]]; then
+    candidates+=("$GIT_CONFIG_DIR/identity-$account" "$HOME/.gitconfig-$account")
+  fi
+  if [[ $role == personal ]]; then
+    candidates+=("$HOME/.gitconfig-identity")
+  fi
 
-stash_existing() {
-  [[ -e "$1" || -L "$1" ]] || return 0
-  mkdir -p "$BACKUP"
-  mv "$1" "$BACKUP/$(basename "$1")"
-  echo "  backup: $1 -> $BACKUP/"
-}
+  if [[ -z $name && -z $email ]]; then
+    for src in "${candidates[@]}"; do
+      [[ -f $src ]] || continue
+      name=$(git config --file "$src" --get user.name || true)
+      email=$(git config --file "$src" --get user.email || true)
+      if [[ $src == "$dst" || -n $name || -n $email ]]; then
+        if ! is_name "$name" || ! is_email "$email"; then
+          echo "Invalid $role identity in $src. Supply both name and email." >&2
+          return 1
+        fi
+        echo "  reuse: $src"
+        break
+      fi
+    done
+  fi
 
-write_account_config() {
-  local dst="$GIT_CONFIG_DIR/identity-$1"
-  stash_existing "$dst"
-  mkdir -p "$GIT_CONFIG_DIR"
-  cat > "$dst" <<EOF
-# Generated by the dotfiles installer for ~/git/$1/.
-[user]
-	name = $2
-	email = $3
-EOF
-  echo "  create: $dst"
+  if $DRY && [[ -z $name && -z $email ]]; then
+    echo "  [dry] $role name and email required at install time"
+    return 0
+  fi
+  if [[ -t 0 ]] && ! $DRY; then
+    local label=개인
+    if [[ $role == work ]]; then label=회사; fi
+    [[ -n $name ]] || name=$(ask_until "$label 커밋 이름" is_name)
+    [[ -n $email ]] || email=$(ask_until "$label 커밋 이메일" is_email)
+  fi
+  if ! is_name "$name" || ! is_email "$email"; then
+    echo "Incomplete $role Git identity. Supply both name and email." >&2
+    return 1
+  fi
+  if [[ $role == personal ]]; then
+    GIT_PERSONAL_NAME=$name; GIT_PERSONAL_EMAIL=$email
+  else
+    GIT_ORG_NAME=$name; GIT_ORG_EMAIL=$email
+  fi
 }
 
 write_identity() {
-  mkdir -p "$GIT_CONFIG_DIR"
-  stash_existing "$IDENTITY"
-  cat > "$IDENTITY" <<EOF
-# Generated by the dotfiles installer. No default Git identity is set.
-$1
-EOF
-  echo "  create: $IDENTITY"
+  local dst="$GIT_CONFIG_DIR/identity-$1" name="$2" email="$3" tmp
+  if [[ -f $dst && $(git config --file "$dst" --get user.name || true) == "$name" &&
+        $(git config --file "$dst" --get user.email || true) == "$email" ]]; then
+    echo "  unchanged: $dst"
+    return 0
+  fi
+  tmp=$(mktemp "$dst.XXXXXX")
+  git config --file "$tmp" user.name "$name"
+  git config --file "$tmp" user.email "$email"
+  stash_existing "$dst"
+  mv "$tmp" "$dst"
+  echo "  create: $dst"
 }
 
-# Remove the higher-priority legacy Ghostty config.
-migrate_ghostty_to_xdg() {
-  local f
-  for f in "$GHOSTTY_LEGACY_DIR/config.ghostty" "$GHOSTTY_LEGACY_DIR/config"; do
-    [[ -e "$f" || -L "$f" ]] || continue
-    if $DRY; then
-      echo "  [dry] move to backup: $f"
-    else
-      stash_existing "$f"
-    fi
+identity_rules() {
+  local prefix="${1:-}"
+  printf '[dotfiles]\n\tmode = %s\n' "$GIT_MODE"
+  if [[ $GIT_MODE != work ]]; then
+    printf '[include]\n\tpath = %sidentity-personal\n' "$prefix"
+  fi
+  printf '[includeIf "gitdir/i:~/git/work/"]\n'
+  printf '\tpath = %sidentity-work-guard\n' "$prefix"
+  if [[ $GIT_MODE != personal ]]; then
+    printf '\tpath = %sidentity-work\n' "$prefix"
+  fi
+}
+
+# Only the known templates (including the previous absolute paths) can be
+# regenerated without asking. A mode change alone is safe.
+custom_git_rules() {
+  local file saved rules="$GIT_CONFIG_DIR/identity"
+  for file in "$HOME/.gitconfig" "$HOME/.gitconfig-identity" "$GIT_CONFIG_DIR/config"; do
+    [[ -f $file ]] || continue
+    if grep -Eiq '^[[:space:]]*\[[[:space:]]*includeif[[:space:].]' "$file"; then return 0; fi
   done
+  [[ -e $rules || -L $rules ]] || return 1
+  [[ -f $rules && ! -L $rules ]] || return 0
+  saved=$(git config --file "$rules" --get dotfiles.mode 2>/dev/null || true)
+  case "$saved" in personal|work|both) ;; *) return 0 ;; esac
+  if GIT_MODE=$saved identity_rules | cmp -s - "$rules"; then return 1; fi
+  if [[ $GIT_CONFIG_DIR == "$HOME/.config/git" ]] &&
+     GIT_MODE=$saved identity_rules '~/.config/git/' | cmp -s - "$rules"; then return 1; fi
   return 0
 }
 
-# Migrate legacy Git files to ~/.config/git/.
-migrate_git_to_xdg() {
-  local f acct old new blocks="" name email
-  local old_identity="$HOME/.gitconfig-identity"
-
-  if [[ -f "$old_identity" && ! -f "$IDENTITY" ]]; then
-    # Move only identity files referenced by the old includeIf config.
-    for old in $(git config --file "$old_identity" --get-regexp '^includeif\..*\.path' 2>/dev/null | awk '{print $NF}'); do
-      case "$old" in
-        "~/.gitconfig-"*) acct="${old#\~/.gitconfig-}" ;;
-        *) continue ;;
-      esac
-      [[ -f "$HOME/.gitconfig-$acct" ]] || continue
-      new="$GIT_CONFIG_DIR/identity-$acct"
-      if $DRY; then
-        echo "  [dry] move: ~/.gitconfig-$acct -> $new"
-      else
-        mkdir -p "$GIT_CONFIG_DIR"
-        mv "$HOME/.gitconfig-$acct" "$new"
-        echo "  move: ~/.gitconfig-$acct -> $new"
-      fi
-      blocks="$blocks
-[includeIf \"gitdir:~/git/$acct/\"]
-	path = ~/.config/git/identity-$acct
-"
-    done
-
-    # The old default identity needs an account scope.
-    name="$(git config --file "$old_identity" user.name 2>/dev/null || true)"
-    email="$(git config --file "$old_identity" user.email 2>/dev/null || true)"
-    if [[ -n "$email" ]]; then
-      if $DRY; then
-        echo "  [dry] ask which account owns the old default identity <$email>"
-      elif [[ -t 0 ]]; then
-        echo "  The old setup had a default identity: $name <$email>"
-        echo "  It now needs an account — repos outside ~/git/<account>/ can no longer commit."
-        acct="$(ask_until "GitHub account or organization for <$email>" is_account)" || acct=""
-        if [[ -n "$acct" ]]; then
-          write_account_config "$acct" "$name" "$email"
-          blocks="$blocks
-[includeIf \"gitdir:~/git/$acct/\"]
-	path = ~/.config/git/identity-$acct
-"
-        fi
-      else
-        echo "  note: old default identity <$email> needs an account; re-run interactively"
-      fi
-    fi
-
-    if $DRY; then
-      echo "  [dry] create: $IDENTITY (from ~/.gitconfig-identity)"
-    elif [[ -n "$blocks" ]]; then
-      write_identity "$blocks"
-      stash_existing "$old_identity"
-    fi
-  fi
-
-  for f in "$HOME/.gitconfig" "$HOME/.gitignore_global"; do
-    [[ -e "$f" || -L "$f" ]] || continue
-    if $DRY; then
-      echo "  [dry] move to backup: $f"
-    else
-      stash_existing "$f"
-    fi
-  done
-
-  # Report unused legacy files after a real migration.
-  $DRY && return 0
-  for f in "$HOME"/.gitconfig-*; do
-    [[ -e "$f" ]] || continue
-    echo "  note: $f is no longer used (safe to delete)"
-  done
-  return 0
-}
-
-# Globals avoid namerefs, which Bash 3.2 does not support.
-ACCOUNT_BLOCKS=""
-ACCOUNT_COUNT=0
-add_account() {
-  write_account_config "$1" "$2" "$3"
-  ACCOUNT_BLOCKS="$ACCOUNT_BLOCKS
-[includeIf \"gitdir:~/git/$1/\"]
-	path = ~/.config/git/identity-$1
-"
-  ACCOUNT_COUNT=$((ACCOUNT_COUNT + 1))
-}
-
-setup_git_identity() {
-  if [[ -f "$IDENTITY" && -z "${GIT_PERSONAL_ACCOUNT:-}" ]]; then
-    echo "  exists: $IDENTITY"
-    echo "          to redo, delete it and run $INSTALL_COMMAND again"
+protect_git_rules() {
+  [[ $GIT_MODE != none ]] || return 0
+  if [[ -n ${GIT_CONFIG_GLOBAL:-} ]]; then
+    echo "Git settings: skipped (GIT_CONFIG_GLOBAL overrides the Git config)" >&2
+    GIT_MODE=none
     return 0
   fi
-
-  if $DRY; then
-    if [[ -f "$HOME/.gitconfig-identity" ]]; then
-      echo "  reuse: $IDENTITY (migrated above)"
-    else
-      echo "  [dry] configure: $IDENTITY (optional; empty account skips)"
+  if ! $REPLACE_GIT_RULES && custom_git_rules; then
+    echo "기존 Git 규칙을 교체하면 ~/git/work/ 밖의 회사 저장소에 개인 신원이 적용될 수 있습니다." >&2
+    local reply=""
+    if [[ -t 0 ]] && ! $DRY; then
+      reply=$(ask "기존 Git 규칙을 백업하고 교체할까요? [y/N]") || reply=""
     fi
-    return 0
+    case "$reply" in
+      y|Y|yes|YES) ;;
+      *) GIT_MODE=none
+         echo "Git settings: skipped (custom rules preserved; use --replace-git-rules to migrate)" ;;
+    esac
   fi
-
-  # Non-interactive runs use variables only.
-  INTERACTIVE=true
-  [[ -t 0 ]] || INTERACTIVE=false
-
-  local acct name email
-
-  $INTERACTIVE && {
-    echo "  One identity per GitHub account or organization. The name you enter sets"
-    echo "  both ~/git/<name>/ and the identity file — repos elsewhere cannot commit."
-  }
-
-  # Skip all identity setup when the first account is empty.
-  acct="$(get_optional_account "${GIT_PERSONAL_ACCOUNT:-}" "Your GitHub account (empty to skip)")" || {
-    echo "  skip: Git identity was not configured"; return 0; }
-  name="$(get_field "${GIT_PERSONAL_NAME:-}" "  Commit name for $acct" is_name)" || {
-    echo "  skip: GIT_PERSONAL_NAME is unset or invalid and cannot prompt"; return 0; }
-  email="$(get_field "${GIT_PERSONAL_EMAIL:-}" "  Commit email for $acct" is_email)" || {
-    echo "  skip: GIT_PERSONAL_EMAIL is unset or invalid and cannot prompt"; return 0; }
-  add_account "$acct" "$name" "$email"
-
-  # Organizations (optional).
-  acct="${GIT_ORG_ACCOUNT:-}"
-  if [[ -z "$acct" ]] && $INTERACTIVE; then
-    echo
-    acct="$(ask "Organization on GitHub (empty to skip)")"
-  fi
-  while [[ -n "$acct" ]]; do
-    if ! is_account "$acct"; then
-      $INTERACTIVE || break
-      acct="$(ask "Organization on GitHub (empty to finish)")"
-      continue
-    fi
-    name="$(get_field "${GIT_ORG_NAME:-}" "  Commit name for $acct" is_name)" || {
-      echo "  skip $acct: GIT_ORG_NAME is unset or invalid"; break; }
-    email="$(get_field "${GIT_ORG_EMAIL:-}" "  Commit email for $acct" is_email)" || {
-      echo "  skip $acct: GIT_ORG_EMAIL is unset or invalid"; break; }
-    add_account "$acct" "$name" "$email"
-
-    $INTERACTIVE || break
-    # Additional organizations are interactive only.
-    unset GIT_ORG_NAME GIT_ORG_EMAIL
-    echo
-    acct="$(ask "Organization on GitHub (empty to finish)")"
-  done
-
-  if (( ACCOUNT_COUNT == 0 )); then
-    echo "  skip: no account configured — git will refuse to commit anywhere"
-    return 0
-  fi
-  write_identity "$ACCOUNT_BLOCKS"
-  return 0
 }
 
+setup_git() {
+  [[ $GIT_MODE != none ]] || return 0
+  local f rules="$GIT_CONFIG_DIR/identity" tmp
+  echo "Git settings: $GIT_MODE"
+  if [[ $GIT_MODE != work ]]; then
+    read_identity personal "${GIT_PERSONAL_ACCOUNT:-}" "${GIT_PERSONAL_NAME:-}" "${GIT_PERSONAL_EMAIL:-}"
+  fi
+  if [[ $GIT_MODE != personal ]]; then
+    read_identity work "${GIT_ORG_ACCOUNT:-}" "${GIT_ORG_NAME:-}" "${GIT_ORG_EMAIL:-}"
+  fi
+
+  if ! $DRY; then
+    mkdir -p "$GIT_CONFIG_DIR"
+    if [[ $GIT_MODE != work ]]; then write_identity personal "$GIT_PERSONAL_NAME" "$GIT_PERSONAL_EMAIL"; fi
+    if [[ $GIT_MODE != personal ]]; then write_identity work "$GIT_ORG_NAME" "$GIT_ORG_EMAIL"; fi
+  fi
+  copy git/check-work-identity "$GIT_CONFIG_DIR/check-work-identity"
+  copy git/identity-work-guard "$GIT_CONFIG_DIR/identity-work-guard"
+  if [[ -f $rules && ! -L $rules ]] && identity_rules | cmp -s - "$rules"; then
+    echo "  unchanged: $rules"
+  elif $DRY; then
+    echo "  [dry] configure: $rules"
+  else
+    tmp=$(mktemp "$rules.XXXXXX")
+    identity_rules > "$tmp"
+    stash_existing "$rules"
+    mv "$tmp" "$rules"
+  fi
+  copy git/gitconfig "$GIT_CONFIG_DIR/config"
+  copy git/gitignore_global "$GIT_CONFIG_DIR/ignore"
+
+  for f in "$HOME/.gitconfig" "$HOME/.gitignore_global" "$HOME/.gitconfig-identity"; do
+    stash_existing "$f"
+  done
+}
 
 echo "dotfiles: $DOTFILES"
 echo "platform: $PLATFORM"
 [[ -n "$CONF_LOADED" ]] && echo "config:   $CONF_LOADED"
 $DRY && echo "(dry run — no changes)"
-# This repository intentionally targets ~/.config.
-if [[ -n "${XDG_CONFIG_HOME:-}" && "${XDG_CONFIG_HOME}" != "$HOME/.config" ]]; then
-  echo "warning: XDG_CONFIG_HOME=$XDG_CONFIG_HOME — this repo assumes ~/.config"
+echo
+
+select_git_mode
+protect_git_rules
+
+if $GIT_ONLY; then
+  setup_git
+  [[ ! -d "$BACKUP" ]] || echo "backups: $BACKUP"
+  exit 0
 fi
+
+echo "packages:"
+setup_packages
 echo
 
 # Replace the old ZSH_CUSTOM symlink with a real directory.
@@ -433,13 +579,13 @@ if [[ -L "$ZSH_CUSTOM_DIR" ]]; then
   if $DRY; then
     echo "  [dry] replace symlink with real directory: $ZSH_CUSTOM_DIR"
   else
-    OLD_CUSTOM="$(readlink "$ZSH_CUSTOM_DIR")"
-    rm "$ZSH_CUSTOM_DIR"
+    OLD_CUSTOM="$(cd "$ZSH_CUSTOM_DIR" 2>/dev/null && pwd -P || true)"
+    stash_existing "$ZSH_CUSTOM_DIR"
     mkdir -p "$ZSH_CUSTOM_DIR"
     for sub in plugins themes; do
-      if [[ -d "$OLD_CUSTOM/$sub" ]]; then
-        mv "$OLD_CUSTOM/$sub" "$ZSH_CUSTOM_DIR/$sub"
-        echo "  move: $OLD_CUSTOM/$sub -> $ZSH_CUSTOM_DIR/$sub"
+      if [[ -n $OLD_CUSTOM && -d "$OLD_CUSTOM/$sub" ]]; then
+        cp -Rp "$OLD_CUSTOM/$sub" "$ZSH_CUSTOM_DIR/$sub"
+        echo "  copy: $OLD_CUSTOM/$sub -> $ZSH_CUSTOM_DIR/$sub"
       fi
     done
     echo "  replaced symlink with real directory: $ZSH_CUSTOM_DIR"
@@ -466,12 +612,11 @@ for entry in "${REPOS[@]}"; do
 done
 echo
 
-echo "legacy config locations:"
-migrate_git_to_xdg
-[[ "$PLATFORM" != macos ]] || migrate_ghostty_to_xdg
+setup_git
 echo
 
 echo "config files:"
+setup_rex
 for entry in "${FILES[@]}"; do
   copy "${entry%%:*}" "${entry#*:}"
 done
@@ -491,27 +636,6 @@ for dst in "$ZSH_CUSTOM_DIR"/*.zsh; do
 done
 
 echo
-echo "git identity:"
-setup_git_identity
-echo
-if [[ "$PLATFORM" == macos ]]; then
-  if command -v brew >/dev/null; then
-    if [[ "${DOTFILES_AUTO_PACKAGES:-false}" == true ]]; then
-      if $DRY; then
-        echo "[dry] brew bundle install --file=$DOTFILES/Brewfile"
-      else
-        brew bundle install --file="$DOTFILES/Brewfile"
-      fi
-    else
-      echo "Run this yourself to install Homebrew packages:"
-      echo "  brew bundle install --file=$DOTFILES/Brewfile"
-    fi
-  else
-    echo "Homebrew not found. See https://brew.sh"
-  fi
-fi
-
-echo
 [[ -d "$BACKUP" ]] && echo "backups: $BACKUP"
 
 if ! $DRY && (( FAILED > 0 )); then
@@ -521,5 +645,6 @@ if ! $DRY && (( FAILED > 0 )); then
   exit 1
 fi
 
+if [[ $PLATFORM == linux ]]; then configure_login_shell; fi
 echo "Done. Open a new shell to verify: exec zsh"
 exit 0

@@ -1,0 +1,4 @@
+# Clear the personal default before applying the optional work identity.
+[user]
+	name =
+	email =

@@ -13,7 +13,7 @@
     "window.zoomLevel": 1,
 
     // Appearance.
-    "workbench.colorTheme": "Dracula Theme",
+    "workbench.colorTheme": "Dracula Theme Soft",
     "workbench.iconTheme": "material-icon-theme",
 
     // Editor and files.
@@ -42,5 +42,9 @@
         "**/.forgejo/workflows/*.yaml"
     ],
     "go.toolsManagement.autoUpdate": true,
-    "makefile.configureOnOpen": false
+    "makefile.configureOnOpen": false,
+    "livePreview.notifyOnOpenLooseFile": false,
+    "liveServer.settings.donotShowInfoMsg": true,
+    "chat.titleBar.openInAgentsWindow.enabled": false,
+    "update.showReleaseNotes": false
 }
